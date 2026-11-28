@@ -189,6 +189,20 @@ class LoopTests(VerifierBase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["rounds"][1]["source"], "repair")
 
+    async def test_syntax_breaking_patch_is_refused_without_running_tests_then_repaired(self):
+        seen = {}
+
+        async def repair(ctx):
+            seen["output"] = ctx["output"]
+            return [patch("calc.py", "return a - b", "return a + b")]
+
+        broken = patch("calc.py", "return a - b", "return (a +")
+        result = await self.run_loop([broken], repair)
+        self.assertIn("not valid Python", seen["output"])
+        self.assertEqual(result["rounds"][0]["applied"], [])
+        self.assertIsNone(result["rounds"][0]["exit_code"])  # no test run was wasted on broken code
+        self.assertEqual(result["status"], "verified")
+
     async def test_commit_can_be_disabled_but_diff_is_still_returned(self):
         async def repair(ctx):
             return []
@@ -315,6 +329,16 @@ class RepairStepTests(unittest.IsolatedAsyncioTestCase):
                                                       "output": "boom", "files": files})
         self.assertEqual([p["after"] for p in patches], ["return a + b"])
         self.assertTrue(patches[0]["verified_against_repo"])
+
+    def test_build_patches_rejects_placeholders_and_broken_python_but_keeps_good_code(self):
+        files = [{"path": "calc.py", "content": BUGGY}]
+        build = lambda after: ai_engine._build_patches(
+            [{"path": "calc.py", "before": "return a - b", "after": after, "explanation": "x"}], files)
+        self.assertEqual(len(build("return a + b")), 1)
+        self.assertEqual(build("return (a +"), [])                      # invalid Python
+        self.assertEqual(build("return a + b\n    # rest of code"), [])  # placeholder comment
+        self.assertEqual(build("    ...\n    return a + b"), [])           # lone ellipsis
+        self.assertEqual(len(build("return a + b  # existing users unaffected")), 1)  # normal comment is fine
 
     async def test_repair_without_llm_key_returns_empty(self):
         with mock.patch.object(ai_engine, "_get_client", return_value=None):

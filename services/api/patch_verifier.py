@@ -15,6 +15,7 @@ Safety rules baked in
 - Patches may not edit test files: the tests are the oracle, so the model cannot "fix" a bug by changing them.
 - On success the result is committed to a NEW local branch (never pushed, never merged, repo hooks disabled).
 """
+import ast
 import asyncio
 import logging
 import os
@@ -172,6 +173,16 @@ def readiness(cfg=settings) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- patch application
+def _syntax_error(source: str) -> str | None:
+    try:
+        ast.parse(source)
+        return None
+    except SyntaxError as exc:
+        return f"line {exc.lineno}: {exc.msg}"
+    except ValueError as exc:
+        return str(exc)
+
+
 def _apply_patches(workdir: Path, patches: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """Apply before/after patches to the worktree. Returns (changed_paths, problems).
 
@@ -208,6 +219,11 @@ def _apply_patches(workdir: Path, patches: list[dict[str, Any]]) -> tuple[list[s
             )
             continue
         updated = text.replace(before, after, 1)
+        if path.endswith(".py"):
+            broken = _syntax_error(updated)
+            if broken and _syntax_error(text) is None:
+                problems.append(f"{path}: patch refused: the result is not valid Python ({broken}). Nothing was written.")
+                continue
         target.write_bytes((updated.replace("\n", "\r\n") if crlf else updated).encode("utf-8"))
         if path not in changed:
             changed.append(path)

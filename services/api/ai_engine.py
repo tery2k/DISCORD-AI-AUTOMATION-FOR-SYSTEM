@@ -1,4 +1,5 @@
 """Evidence-aware AI diagnosis for Pixel Bug Agent (read-only)."""
+import ast
 import asyncio
 import difflib
 import json
@@ -486,6 +487,26 @@ def _clean_todos(value: Any) -> list[dict[str, str]]:
     return todos
 
 
+_PLACEHOLDER = re.compile(
+    r"(?im)^\s*(?:#|//|/\*)?\s*(?:\.\.\.|…)\s*(?:\*/)?\s*$"
+    r"|^\s*(?:#|//|/\*)\s*(?:\.\.\.\s*)?(?:rest of (?:the )?\w+|existing (?:code|logic|implementation|body)"
+    r"|remaining (?:code|logic)|code (?:here|unchanged)|unchanged|your code here|implement (?:this|me))"
+)
+
+
+def _has_placeholder(text: str) -> bool:
+    """Lazy-model markers such as `# rest of code` or a lone `...`: a patch containing them is not real code."""
+    return bool(_PLACEHOLDER.search(text))
+
+
+def _parses(source: str) -> bool:
+    try:
+        ast.parse(source)
+        return True
+    except (SyntaxError, ValueError):
+        return False
+
+
 def _norm_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -521,6 +542,11 @@ def _build_patches(value: Any, source_files: list[dict[str, str]]) -> list[dict[
         if original.count(before) != 1:
             continue
         updated = original.replace(before, after, 1)
+        # Quality gates: a patch must be complete code, and must not turn valid Python into invalid Python.
+        if _has_placeholder(after) and not _has_placeholder(before):
+            continue
+        if path.endswith(".py") and _parses(original) and not _parses(updated):
+            continue
         diff = "".join(difflib.unified_diff(
             original.splitlines(keepends=True), updated.splitlines(keepends=True),
             fromfile="a/" + path, tofile="b/" + path, n=3,
@@ -691,6 +717,7 @@ PATCHES (patches):
 - Provide a patch ONLY when the supplied source files show the code that must change. Otherwise return an empty array and list what code you would need under missing_information.
 - Each patch: path (exactly as supplied), explanation (what changes and why), before (an EXACT, contiguous snippet copied character-for-character from that file, including indentation, long enough to appear only once in the file), after (the replacement snippet).
 - Keep each patch minimal (usually under 40 lines). Do not rewrite whole files. Do not touch unrelated code. At most 4 patches.
+- CODE QUALITY: `after` must be complete, runnable code. Never use placeholders or elisions such as "...", "# rest of code", "# existing code", "TODO: implement". Keep the file's existing style (indentation, naming, quote style, error handling conventions). Add any import the new code needs as a separate patch on the import block. Handle the edge cases the report implies (None/empty input, error paths), but do not add speculative features. Before answering, re-read each `after` and check: it parses, every name it uses is defined or imported, and it fixes the MAJOR cause. Patches that fail these checks are dropped by a script, so omit them.
 - If you are not sure the patch is correct, still include it only if it is a reasonable fix attempt, and say so in its explanation. Never present a patch as tested.
 
 REPO MATCH (repo_match):
@@ -812,6 +839,7 @@ RULES:
 - Fix the SOURCE code. Never edit tests, test configuration, CI files or the test command: tests are the oracle and any patch that targets a test file is rejected. Do not make a test pass by weakening it or special-casing its inputs.
 - Patches are applied on top of the files exactly as supplied below (they already contain your earlier patches). Each patch: path (exactly as supplied), explanation, before (an EXACT contiguous snippet copied character-for-character from the supplied file, appearing only once), after (the replacement).
 - Keep patches minimal and aimed at the root cause shown by the output. At most 4 patches.
+- CODE QUALITY: `after` must be complete, runnable code with no placeholders ("...", "# rest of code", "TODO: implement"). Keep the file's existing style. Include any needed import. Re-read each `after` before answering: it must parse, every name it uses must exist, and it must address the failure shown, not just silence it (no broad try/except that hides the error, no hard-coding the expected value).
 - Never claim to have run anything yourself. If you cannot find a credible fix from the evidence, return an empty patches array (this ends the loop, like TERMINATE).
 
 Return exactly one JSON object: {"analysis": "1-3 sentences on why the last attempt failed", "patches": [ ... ]}. No markdown fences, no extra prose.
