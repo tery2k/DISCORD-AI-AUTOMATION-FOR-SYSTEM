@@ -92,19 +92,71 @@ def _get_client() -> AsyncOpenAI | None:
     return _client
 
 
+def _salvage_json(text: str) -> dict[str, Any] | None:
+    """Best-effort recovery of a truncated / slightly broken JSON object.
+
+    Walks the text, remembers every comma that sits outside a string together with the
+    open brackets at that point, then retries from the LAST comma backwards, cutting the
+    text there and closing the open brackets. Complete leading fields are kept.
+    """
+    stack: list[str] = []
+    cuts: list[tuple[int, str]] = []
+    in_str = esc = False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+        elif ch == "," and stack:
+            cuts.append((i, "".join(reversed(stack))))
+    # Whole text, just closed (cut in the middle of a string/array/object).
+    candidates = [text + ('"' if in_str else "") + "".join(reversed(stack))]
+    candidates += [text[:pos] + closer for pos, closer in reversed(cuts[-40:])]
+    for cand in candidates:
+        try:
+            value = json.loads(cand, strict=False)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
 def _extract_json(content: str) -> dict[str, Any]:
     text = (content or "").strip()
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError:
-        # Some models add prose around the JSON: take the outermost {...}
-        start, end = text.find("{"), text.rfind("}")
-        if start == -1 or end <= start:
-            raise
-        value = json.loads(text[start : end + 1])
+    # Some models add prose around the JSON: take from the first "{".
+    start = text.find("{")
+    if start == -1:
+        raise ValueError("AI response contained no JSON object")
+    body = text[start:]
+    end = body.rfind("}")
+    value: Any = None
+    for candidate in (body, body[: end + 1] if end != -1 else body):
+        try:
+            value = json.loads(candidate, strict=False)  # strict=False allows raw newlines/tabs in strings
+            break
+        except json.JSONDecodeError:
+            continue
+    if value is None:
+        value = _salvage_json(body)
+        if value is None:
+            log.error("Unparseable AI JSON (len=%d). Head: %r ... Tail: %r", len(body), body[:200], body[-300:])
+            raise ValueError("AI response was not valid JSON (likely truncated; see log for the tail)")
+        log.warning("AI JSON was malformed/truncated; salvaged the complete leading fields")
     if not isinstance(value, dict):
         raise ValueError("AI response must be a JSON object")
     return value
@@ -239,22 +291,36 @@ def _build_patches(value: Any, source_files: list[dict[str, str]]) -> list[dict[
 
 async def _chat_json(client: AsyncOpenAI, messages: list[dict[str, str]], max_tokens: int) -> dict[str, Any]:
     """One JSON completion with the same router-compatibility fallbacks used for diagnosis."""
-    try:
-        response = await client.chat.completions.create(
-            model=settings.llm_model, messages=messages, temperature=0.1, max_tokens=max_tokens,
+
+    async def _call(tokens: int):
+        attempts = (
+            {"temperature": 0.1, "max_tokens": tokens, "response_format": {"type": "json_object"}},
+            {"temperature": 0.1, "max_tokens": tokens},
+            {"max_completion_tokens": tokens},
+            {},
         )
-    except BadRequestError:
-        try:
-            response = await client.chat.completions.create(
-                model=settings.llm_model, messages=messages, max_completion_tokens=max_tokens,
-            )
-        except BadRequestError:
-            response = await client.chat.completions.create(model=settings.llm_model, messages=messages)
+        last_exc: Exception | None = None
+        for kwargs in attempts:
+            try:
+                return await client.chat.completions.create(model=settings.llm_model, messages=messages, **kwargs)
+            except BadRequestError as exc:
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
+
+    response = await _call(max_tokens)
     if not response.choices:
         raise ValueError("AI provider returned no completion choices")
-    content = response.choices[0].message.content or ""
+    choice = response.choices[0]
+    content = choice.message.content or ""
     if not content.strip():
         raise ValueError("AI provider returned an empty message (reasoning-only model?). Try a different LLM_MODEL.")
+    if getattr(choice, "finish_reason", None) == "length":
+        # Output was cut off (reasoning models spend part of the budget on hidden thinking): retry once with more room.
+        log.warning("AI output hit max_tokens=%d; retrying with %d", max_tokens, max_tokens * 2)
+        retry = await _call(max_tokens * 2)
+        if retry.choices and (retry.choices[0].message.content or "").strip():
+            content = retry.choices[0].message.content or ""
     return _extract_json(content)
 
 
@@ -364,7 +430,7 @@ No markdown fences, no extra prose. If uncertain, say so.
                 ),
             },
         ]
-        raw = await _chat_json(client, messages, 5000)
+        raw = await _chat_json(client, messages, 8000)
         category = raw.get("category")
         severity = raw.get("severity")
         category = category.strip() if isinstance(category, str) else "Other"
