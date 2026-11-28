@@ -1,0 +1,35 @@
+/* Command Center: always-visible Discord reporting panel */
+.discord-reports { margin: 0 0 30px; display: grid; gap: 12px; }
+.discord-reports .section-heading { margin-bottom: 0; }
+.discord-reports-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.discord-report-card {
+  display: grid; gap: 14px; padding: 16px; min-width: 0;
+  background: #20243d; border: 1px solid #343852; border-top: 3px solid #f6c85f;
+}
+.discord-report-card.coral { border-top-color: #ff8e8e; }
+.discord-report-card.purple { border-top-color: #a58bff; }
+.discord-report-card header { display: flex; align-items: center; gap: 10px; }
+.discord-report-card header > div { flex: 1; min-width: 0; }
+.discord-report-card header strong, .discord-report-card header small { display: block; }
+.discord-report-card header strong { font-size: 13px; }
+.discord-report-card header small { margin-top: 3px; color: #9298b5; font-size: 9px; letter-spacing: .6px; }
+.discord-report-mode { padding: 4px 7px; border: 1px solid #424866; color: #9298b5; font-size: 8px; letter-spacing: .8px; white-space: nowrap; }
+.discord-report-mode.auto { color: #62d6a5; border-color: #39765f; }
+.discord-report-card dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.discord-report-card dl > div { padding: 9px 10px; background: #1a1d34; border: 1px solid #30354f; min-width: 0; }
+.discord-report-card dt { color: #9298b5; font-size: 8px; letter-spacing: .6px; overflow-wrap: anywhere; }
+.discord-report-card dd { margin: 6px 0 0; font-size: 20px; font-weight: 700; }
+.discord-report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.discord-report-actions button {
+  display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px;
+  border: 1px solid #424866; background: #292d4b; color: #e7e8f0;
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.discord-report-actions .discord-report-primary { background: #f6c85f; border-color: #f6c85f; color: #171a30; font-weight: 700; }
+.discord-report-actions .discord-report-secondary.strong { color: #f6c85f; border-color: #8a7338; }
+.discord-report-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.discord-report-actions button:not(:disabled):hover { filter: brightness(1.1); }
+.discord-report-note { margin: 0; color: #9298b5; font-size: 10px; line-height: 1.5; }
+.discord-report-note code { color: #f6c85f; }
+@media (max-width: 1100px) { .discord-reports-grid { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .discord-report-card dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -1,0 +1,570 @@
+import asyncio
+import hmac
+import ipaddress
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Literal
+
+import discord
+from discord.ext import commands
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+import uvicorn
+
+from config import settings
+from database import (
+    init_db, save_report, list_reports, get_report, update_report,
+    link_duplicate, set_ai_state, save_ai_result, connect as bug_db_connect,
+)
+from ai_engine import analyze_bug, close_ai_client
+import github_reader
+import spark_db
+import spark_engine
+import spark_service
+import bug_service
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+log = logging.getLogger("pixel-bug-agent")
+
+intents = discord.Intents.default()
+intents.guilds = True
+intents.messages = True
+intents.message_content = True
+bot = commands.Bot(command_prefix="!", intents=intents)
+
+ai_tasks: dict[int, asyncio.Task] = {}
+ai_semaphore = asyncio.Semaphore(2)
+
+
+async def analyze_and_update_report(report_id: int, title: str, body: str, tags: list[str]) -> None:
+    """Analyze after persistence. Any AI failure leaves the original report intact."""
+    async with ai_semaphore:
+        try:
+            await asyncio.to_thread(set_ai_state, report_id, "Analyzing", "")
+            source_files = []
+            if settings.github_token and settings.github_repository:
+                try:
+                    source_files = await asyncio.to_thread(
+                        github_reader.get_relevant_repository_context, title, body, tags
+                    )
+                    log.info("Retrieved %s GitHub source file(s) for bug #%s", len(source_files), report_id)
+                except Exception:
+                    log.exception("GitHub source retrieval failed for bug #%s; continuing without source context", report_id)
+
+            result = await analyze_bug(title, body, tags, source_files)
+            if not result:
+                await asyncio.to_thread(
+                    set_ai_state, report_id, "Failed",
+                    "AI provider unavailable, not configured, or returned an invalid response. Check the service logs and retry.",
+                )
+                return
+
+            steps = "\n".join(f"- {step}" for step in result["investigation_steps"])
+            evidence = "\n".join(f"- {item}" for item in result["evidence"])
+            missing = "\n".join(f"- {item}" for item in result["missing_information"])
+            files = ", ".join(result.get("repository_files_inspected", [])) or "None"
+            notes = (
+                "PIXEL BUG AGENT — AI-GENERATED PRELIMINARY DIAGNOSIS\n"
+                "Review and verify before changing source code.\n\n"
+                f"Category: {result['category']}\n"
+                f"AI Suggested Severity: {result['severity']}\n"
+                f"Root Cause: {result['root_cause']}\n"
+                f"Affected Component: {result['affected_component']}\n\n"
+                f"Investigation Steps:\n{steps}\n\n"
+                f"Suggested Fix: {result['suggested_fix']}\n\n"
+                f"Code Example:\n{result['code_example']}\n\n"
+                f"Evidence from Report:\n{evidence}\n\n"
+                f"Missing Information:\n{missing}\n\n"
+                f"Confidence: {result['confidence']}% — {result['confidence_explanation']}\n"
+                f"Read-only repository files inspected: {files}. No files were edited."
+            )
+            await asyncio.to_thread(save_ai_result, report_id, result, notes)
+            log.info("AI analysis completed for bug report #%s", report_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Unexpected AI pipeline failure for bug #%s", report_id)
+            try:
+                await asyncio.to_thread(
+                    set_ai_state, report_id, "Failed",
+                    "Unexpected analysis error. Original report was preserved; inspect service logs and retry.",
+                )
+            except Exception:
+                log.exception("Could not persist AI failure state for bug #%s", report_id)
+
+
+def schedule_ai_analysis(report_id: int, title: str, body: str, tags: list[str]) -> bool:
+    existing = ai_tasks.get(report_id)
+    if existing and not existing.done():
+        return False
+    # Persist queue state before yielding control to the background task.
+    set_ai_state(report_id, "Pending", "")
+    task = asyncio.create_task(analyze_and_update_report(report_id, title, body, tags))
+    ai_tasks[report_id] = task
+
+    def finished(done_task: asyncio.Task):
+        if ai_tasks.get(report_id) is done_task:
+            ai_tasks.pop(report_id, None)
+        if not done_task.cancelled():
+            error = done_task.exception()
+            if error:
+                log.error("AI task crashed for report #%s: %s", report_id, error)
+    task.add_done_callback(finished)
+    return True
+
+
+def is_target_forum_post(message: discord.Message) -> bool:
+    channel = message.channel
+    return (
+        isinstance(channel, discord.Thread)
+        and channel.parent_id == settings.bug_forum_channel_id
+        and message.id == channel.id
+    )
+
+
+async def ingest_forum_post(message: discord.Message) -> None:
+    if not is_target_forum_post(message) or message.author.bot:
+        return
+    thread = message.channel
+    title = getattr(thread, "name", "").strip() or "Untitled bug report"
+    body = (message.content or "").strip()
+    attachments = [
+        {"filename": item.filename, "url": item.url, "content_type": item.content_type}
+        for item in message.attachments
+    ]
+    report = {
+        "discord_message_id": str(message.id),
+        "discord_thread_id": str(thread.id),
+        "discord_channel_id": str(thread.parent_id),
+        "guild_id": str(message.guild.id) if message.guild else "",
+        "reporter_id": str(message.author.id),
+        "reporter_name": str(message.author),
+        "title": title,
+        "description": body,
+        "message_url": message.jump_url,
+        "attachments": attachments,
+        "tags": [tag.name for tag in getattr(thread, "applied_tags", [])],
+    }
+    report_id = await asyncio.to_thread(save_report, report)
+    if report_id is not None:
+        log.info("Captured Discord bug report #%s: %s (%s)", report_id, title, message.id)
+        schedule_ai_analysis(report_id, title, body, report["tags"])
+    else:
+        log.info("Ignored duplicate Discord message: %s", message.id)
+
+
+def is_spark_suggestion(message: discord.Message) -> bool:
+    channel = message.channel
+    if channel.id in settings.spark_suggestion_channel_ids:
+        return True
+    return (
+        isinstance(channel, discord.Thread)
+        and channel.parent_id in settings.spark_suggestion_channel_ids
+        and message.id == channel.id
+    )
+
+
+async def ingest_spark_suggestion(message: discord.Message) -> None:
+    if message.author.bot or not is_spark_suggestion(message):
+        return
+    channel = message.channel
+    is_thread = isinstance(channel, discord.Thread)
+    saved = await asyncio.to_thread(spark_service.collect, {
+        "discord_message_id": str(message.id),
+        "discord_channel_id": str(channel.parent_id if is_thread else channel.id),
+        "author_id": str(message.author.id),
+        "author_name": str(message.author),
+        "title": channel.name.strip() if is_thread else "",
+        "content": message.content or "",
+        "message_url": message.jump_url,
+    })
+    if saved:
+        log.info("SPARK collected suggestion #%s into idea group #%s", saved["id"], saved["group_id"])
+
+
+async def backfill_spark_suggestions() -> None:
+    for channel_id in settings.spark_suggestion_channel_ids:
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            if isinstance(channel, discord.ForumChannel):
+                for thread in channel.threads:
+                    await ingest_spark_suggestion(await thread.fetch_message(thread.id))
+            elif hasattr(channel, "history"):
+                async for message in channel.history(limit=500, oldest_first=True):
+                    await ingest_spark_suggestion(message)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            log.exception("SPARK backfill failed for channel %s", channel_id)
+
+
+async def send_spark_embed(channel_id: int, embed: dict) -> str:
+    channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+    sent = await channel.send(embed=discord.Embed.from_dict(embed))
+    return str(sent.id)
+
+
+async def backfill_bug_reports() -> None:
+    """Catch up on bug posts made while the backend was off (same idea as SPARK's backfill).
+
+    Safe to run on every start: save_report ignores Discord messages it already stored.
+    Covers active AND archived forum threads, oldest first so report IDs stay in order.
+    """
+    channel_id = settings.bug_forum_channel_id
+    try:
+        channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        log.exception("Bug backfill could not open forum channel %s", channel_id)
+        return
+    if not isinstance(channel, discord.ForumChannel):
+        log.warning("BUG_FORUM_CHANNEL_ID %s is not a forum channel; skipping backfill", channel_id)
+        return
+    threads: dict[int, discord.Thread] = {t.id: t for t in channel.threads}
+    try:
+        async for thread in channel.archived_threads(limit=None):
+            threads[thread.id] = thread
+    except (discord.Forbidden, discord.HTTPException):
+        log.exception("Bug backfill could not list archived threads; continuing with active threads only")
+    scanned = 0
+    for thread_id in sorted(threads):
+        thread = threads[thread_id]
+        try:
+            await ingest_forum_post(await thread.fetch_message(thread.id))
+            scanned += 1
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            log.warning("Bug backfill could not read starter post of thread %s", thread.id)
+    log.info("Bug backfill checked %s forum thread(s)", scanned)
+
+
+async def send_fix_message(channel_id: int, message: dict) -> str:
+    """Post the "bug fixed" message into a thread or channel and return the Discord message ID."""
+    channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+    mention = message.get("content")
+    allowed = discord.AllowedMentions(everyone=False, roles=False, users=True)
+    sent = await channel.send(
+        content=mention,
+        embed=discord.Embed.from_dict(message["embed"]),
+        allowed_mentions=allowed,
+    )
+    return str(sent.id)
+
+
+spark_backfilled = False
+bug_backfilled = False
+
+
+@bot.event
+async def on_ready():
+    global spark_backfilled, bug_backfilled
+    log.info("Discord bot connected as %s", bot.user)
+    log.info("Monitoring forum channel ID: %s", settings.bug_forum_channel_id)
+    log.info("SPARK monitoring channel IDs: %s", list(settings.spark_suggestion_channel_ids) or "none configured")
+    if not bug_backfilled:
+        bug_backfilled = True
+        await backfill_bug_reports()
+    if not spark_backfilled:
+        spark_backfilled = True
+        await backfill_spark_suggestions()
+
+
+@bot.event
+async def on_message(message: discord.Message):
+    await ingest_forum_post(message)
+    await ingest_spark_suggestion(message)
+    await bot.process_commands(message)
+
+
+@bot.event
+async def on_thread_create(thread: discord.Thread):
+    if thread.parent_id in settings.spark_suggestion_channel_ids:
+        try:
+            await ingest_spark_suggestion(await thread.fetch_message(thread.id))
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            log.exception("SPARK could not read suggestion post %s", thread.id)
+    if thread.parent_id != settings.bug_forum_channel_id:
+        return
+    try:
+        starter = await thread.fetch_message(thread.id)
+        await ingest_forum_post(starter)
+    except discord.NotFound:
+        log.warning("Could not fetch starter post for thread %s", thread.id)
+    except discord.Forbidden:
+        log.exception("Missing permission to read forum post %s", thread.id)
+    except discord.HTTPException:
+        log.exception("Discord API error while reading forum post %s", thread.id)
+
+
+@bot.event
+async def on_error(event_method, *args, **kwargs):
+    log.exception("Unhandled Discord event error in %s", event_method)
+
+
+api = FastAPI(title="Pixel Agency Bug Intelligence API", version="0.3.0")
+api.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins or [],
+    allow_credentials=False,
+    allow_methods=["GET", "PATCH", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
+)
+
+
+@api.middleware("http")
+async def protect_api(request: Request, call_next):
+    # Local-only mode is protected by loopback binding. When a token is configured,
+    # every API request (except health) must provide it.
+    if settings.api_token and request.url.path.startswith("/api/"):
+        supplied = request.headers.get("Authorization", "")
+        expected = "Bearer " + settings.api_token
+        if not hmac.compare_digest(supplied, expected):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    return await call_next(request)
+
+
+class StrictModel(BaseModel):
+    class Config:
+        extra = "forbid"
+
+
+class BugUpdate(StrictModel):
+    status: Literal["New", "Reviewing", "In Progress", "Resolved"] | None = None
+    severity: Literal["Untriaged", "Low", "Medium", "High", "Critical"] | None = None
+    investigation_notes: str | None = Field(default=None, max_length=20000)
+
+
+class FixRequest(StrictModel):
+    note: str = Field(default="", max_length=1000)
+
+
+class DuplicateLink(StrictModel):
+    duplicate_of: int = Field(gt=0)
+
+
+@api.get("/health")
+def health():
+    return {"status": "ok", "service": "pixel-agency-bug-intelligence", "version": "0.3.0"}
+
+
+@api.get("/api/agency/overview")
+def agency_overview():
+    with bug_db_connect() as db:
+        counts = db.execute("""
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(status = 'New'), 0) AS new,
+                   COALESCE(SUM(status = 'In Progress'), 0) AS in_progress,
+                   COALESCE(SUM(status = 'Resolved'), 0) AS resolved,
+                   COALESCE(SUM(severity IN ('High', 'Critical')), 0) AS high_or_critical
+            FROM bug_reports
+        """).fetchone()
+    discord_ready = bot.is_ready()
+    spark_active = discord_ready and bool(
+        settings.spark_suggestion_channel_ids and settings.spark_report_channel_id and settings.llm_api_key
+    )
+    return {
+        "service": "pixel-agency-bug-intelligence",
+        "discord_connected": discord_ready,
+        "patch_active": discord_ready,
+        "spark_active": spark_active,
+        "configured_agents": int(discord_ready) + int(spark_active),
+        "total_agent_slots": 4,
+        "llm_configured": bool(settings.llm_api_key),
+        "github_configured": bool(settings.github_token and settings.github_repository),
+        "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
+        "reports": dict(counts),
+        "recent_reports": [
+            {key: item.get(key) for key in ("id", "title", "status", "severity", "created_at", "ai_status", "message_url")}
+            for item in list_reports(limit=5)
+        ],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@api.get("/api/ai/status")
+def ai_status():
+    return {
+        "configured": bool(settings.llm_api_key),
+        "model_configured": bool(settings.llm_model),
+        "github_configured": bool(settings.github_token and settings.github_repository),
+        "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
+        "max_concurrent_analyses": 2,
+    }
+
+
+@api.get("/api/repository/files")
+def repository_files():
+    try:
+        return {"repository": settings.github_repository, "branch": settings.github_branch,
+                "items": github_reader.list_repository_files()}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@api.get("/api/repository/file")
+def repository_file(path: str):
+    try:
+        return github_reader.read_repository_file(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@api.get("/api/bugs")
+def bugs(limit: int = 100, status: str | None = None, severity: str | None = None):
+    limit = max(1, min(limit, 500))
+    return {"items": list_reports(limit=limit, status=status, severity=severity)}
+
+
+@api.get("/api/bugs/{report_id}")
+def bug_detail(report_id: int):
+    item = get_report(report_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report not found")
+    return item
+
+
+@api.post("/api/bugs/{report_id}/reanalyze")
+async def reanalyze_bug(report_id: int):
+    item = get_report(report_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report not found")
+    scheduled = schedule_ai_analysis(report_id, item["title"], item.get("description") or "", item.get("tags") or [])
+    if not scheduled:
+        raise HTTPException(status_code=409, detail="AI analysis is already running for this report.")
+    return {"scheduled": True, "report": get_report(report_id)}
+
+
+@api.patch("/api/bugs/{report_id}")
+def patch_bug(report_id: int, payload: BugUpdate):
+    fields = payload.dict(exclude_unset=True)
+    fields = {key: value for key, value in fields.items() if value is not None}
+    try:
+        item = update_report(report_id, fields)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report not found")
+    return item
+
+
+@api.post("/api/bugs/{report_id}/fixed")
+async def fix_bug(report_id: int, payload: FixRequest = FixRequest()):
+    """Mark the bug Resolved and announce it in Discord (the reporter's thread, or BUG_FIXED_CHANNEL_ID)."""
+    if not bot.is_ready():
+        raise HTTPException(status_code=503, detail="The Discord bot is not connected yet. Try again in a moment.")
+    try:
+        return await bug_service.announce_fixed(report_id, payload.note, send_fix_message)
+    except bug_service.BugFixError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@api.post("/api/bugs/{report_id}/duplicate")
+def duplicate_bug(report_id: int, payload: DuplicateLink):
+    try:
+        item = link_duplicate(report_id, payload.duplicate_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report or target report not found")
+    return item
+
+
+@api.get("/api/spark/status")
+def spark_status():
+    return {
+        "configured": bool(settings.llm_api_key),
+        "suggestion_channels": [str(i) for i in settings.spark_suggestion_channel_ids],
+        "report_channel_configured": bool(settings.spark_report_channel_id),
+        "interval_hours": settings.spark_interval_hours,
+        "top_n": settings.spark_top_n,
+        "min_score": settings.spark_min_score,
+        "auto_notify": settings.spark_auto_notify,
+        "running": spark_service.is_running(),
+        **spark_db.stats(),
+    }
+
+
+@api.get("/api/spark/suggestions")
+def spark_suggestions(limit: int = 100):
+    return {"items": spark_db.list_suggestions(max(1, min(limit, 500)))}
+
+
+@api.get("/api/spark/ideas")
+def spark_ideas():
+    return {"items": spark_db.latest_evaluations()}
+
+
+@api.get("/api/spark/runs")
+def spark_runs(limit: int = 20):
+    return {"items": spark_db.list_runs(max(1, min(limit, 100)))}
+
+
+@api.post("/api/spark/ideas/{group_id}/send")
+async def spark_send_idea(group_id: int):
+    try:
+        return await spark_service.send_idea(group_id, send_spark_embed)
+    except spark_service.SparkSendError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@api.post("/api/spark/ideas/{group_id}/dismiss")
+def spark_dismiss_idea(group_id: int):
+    try:
+        return spark_service.dismiss_idea(group_id)
+    except spark_service.SparkSendError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@api.post("/api/spark/ideas/{group_id}/restore")
+def spark_restore_idea(group_id: int):
+    try:
+        return spark_service.restore_idea(group_id)
+    except spark_service.SparkSendError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
+@api.post("/api/spark/evaluate")
+async def spark_evaluate(notify: bool = False):
+    run = await spark_service.run_evaluation("manual", send_spark_embed, notify=notify)
+    if run is None:
+        raise HTTPException(status_code=409, detail="A SPARK evaluation is already running.")
+    return run
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    spark_db.init_db()
+    bot_task = asyncio.create_task(bot.start(settings.discord_bot_token))
+    spark_task = asyncio.create_task(spark_service.schedule_loop(send_spark_embed))
+    yield
+    spark_task.cancel()
+    await asyncio.gather(spark_task, return_exceptions=True)
+    await bot.close()
+    bot_task.cancel()
+    try:
+        await bot_task
+    except asyncio.CancelledError:
+        pass
+    pending = list(ai_tasks.values())
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+    await close_ai_client()
+    await spark_engine.close_client()
+
+
+api.router.lifespan_context = lifespan
+
+
+if __name__ == "__main__":
+    uvicorn.run("bot:api", host=settings.api_host, port=settings.api_port, reload=False)

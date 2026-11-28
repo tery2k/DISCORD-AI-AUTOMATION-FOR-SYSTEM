@@ -1,0 +1,127 @@
+"""Read-only, allowlisted GitHub source retrieval."""
+import base64
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from config import settings
+
+MAX_FILE_BYTES = 200_000
+MAX_CONTEXT_FILES = 5
+MAX_CONTEXT_CHARS = 24_000
+ALLOWED_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".sql", ".md"}
+IGNORED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", "migrations"}
+SENSITIVE_NAME_PARTS = ("secret", "credential", "token", "private", "service-account", "firebase-admin", "id_rsa", "apikey", "api-key")
+SECRET_PATTERNS = [
+    re.compile(r"(?i)(api[_-]?key|access[_-]?token|client[_-]?secret|password)\s*[:=]\s*['\"]?([A-Za-z0-9_./+=-]{12,})"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+]
+
+
+def _is_safe_path(path: str) -> bool:
+    normalized = path.replace("\\", "/")
+    parts = normalized.split("/")
+    if not normalized or normalized.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        return False
+    lower_parts = [part.lower() for part in parts]
+    if any(part in IGNORED_PARTS or part.startswith(".env") for part in lower_parts):
+        return False
+    if any(any(term in part for term in SENSITIVE_NAME_PARTS) for part in lower_parts):
+        return False
+    suffix = "." + normalized.rsplit(".", 1)[-1].lower() if "." in parts[-1] else ""
+    return suffix in ALLOWED_EXTENSIONS
+
+
+def _redact_secret_like_content(content: str) -> str:
+    for pattern in SECRET_PATTERNS:
+        content = pattern.sub("[REDACTED_SECRET]", content)
+    return content
+
+
+def _request(path: str):
+    if not settings.github_repository or not settings.github_token:
+        raise RuntimeError("GitHub access is not configured; set GITHUB_TOKEN in .env")
+    url = "https://api.github.com/repos/" + settings.github_repository + "/" + path
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Authorization": "Bearer " + settings.github_token,
+        "User-Agent": "Pixel-Bug-Agent-readonly",
+    }, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read(MAX_FILE_BYTES * 8).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise FileNotFoundError("GitHub repository or path not found; check repository access") from exc
+        if exc.code == 401:
+            raise RuntimeError("GitHub token is invalid or expired; replace GITHUB_TOKEN") from exc
+        if exc.code == 403:
+            raise RuntimeError("GitHub denied access; check token Contents: Read-only permission and rate limits") from exc
+        raise RuntimeError(f"GitHub API returned HTTP {exc.code}") from exc
+
+
+def list_repository_files():
+    tree = _request("git/trees/" + urllib.parse.quote(settings.github_branch, safe="") + "?recursive=1")
+    return [
+        {"path": item["path"], "size": item.get("size", 0), "type": item["type"]}
+        for item in tree.get("tree", [])
+        if item.get("type") == "blob" and item.get("size", 0) <= MAX_FILE_BYTES
+        and _is_safe_path(item["path"])
+    ]
+
+
+def read_repository_file(path: str):
+    normalized = path.replace("\\", "/")
+    if not _is_safe_path(normalized):
+        raise ValueError("Path is invalid, sensitive, or not an approved source/document type.")
+    result = _request("contents/" + urllib.parse.quote(normalized, safe="/") + "?ref=" + urllib.parse.quote(settings.github_branch, safe=""))
+    if result.get("type") != "file" or result.get("size", MAX_FILE_BYTES + 1) > MAX_FILE_BYTES:
+        raise ValueError("Not an approved text file or file is too large.")
+    if result.get("encoding") != "base64":
+        raise ValueError("GitHub did not return a base64 file payload.")
+    content = base64.b64decode(result.get("content", ""), validate=False).decode("utf-8", errors="replace")
+    return {"path": normalized, "content": _redact_secret_like_content(content)}
+
+
+def _keywords(text: str) -> set[str]:
+    ignored = {"this", "that", "with", "from", "when", "where", "what", "does", "doesn", "not", "the", "and", "for", "are", "was", "were", "have", "has", "into", "button", "click", "user", "users", "error", "issue", "bug", "please", "test"}
+    return {word for word in re.findall(r"[a-zA-Z][a-zA-Z0-9_]{2,}", text.lower()) if word not in ignored}
+
+
+def get_relevant_repository_context(title: str, description: str, tags: list[str]) -> list[dict[str, str]]:
+    """Select a small set of source files by path terms; not semantic code search."""
+    terms = _keywords(" ".join([title, description, *tags]))
+    files = list_repository_files()
+    ranked = []
+    for item in files:
+        path = item["path"]
+        path_terms = _keywords(path.replace("/", " ").replace("_", " ").replace("-", " "))
+        score = len(terms & path_terms) * 5
+        if any(word in path.lower() for word in ("login", "auth", "signin")) and any(word in terms for word in ("login", "signin", "authentication", "auth")):
+            score += 8
+        if path.lower().endswith((".tsx", ".ts", ".jsx", ".js", ".py")):
+            score += 1
+        if score > 0:
+            ranked.append((score, path, item.get("size", 0)))
+    ranked.sort(key=lambda entry: (-entry[0], entry[1]))
+    context, total_chars = [], 0
+    for _, path, size in ranked[:MAX_CONTEXT_FILES * 2]:
+        if len(context) >= MAX_CONTEXT_FILES or total_chars >= MAX_CONTEXT_CHARS:
+            break
+        if size > MAX_FILE_BYTES:
+            continue
+        try:
+            file_data = read_repository_file(path)
+        except (RuntimeError, FileNotFoundError, ValueError):
+            continue
+        content = file_data["content"]
+        remaining = MAX_CONTEXT_CHARS - total_chars
+        content = content[:min(8000, remaining)]
+        if content.strip():
+            context.append({"path": path, "content": content})
+            total_chars += len(content)
+    return context

@@ -1,0 +1,79 @@
+.bugops-manage-modal { max-height: min(88vh, 920px); overflow-y: auto; }
+.bugops-management-panel {
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 12px;
+  background: rgba(8, 15, 30, .48);
+}
+.bugops-management-title {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 13px;
+}
+.bugops-management-title strong { display: inline-flex; align-items: center; gap: 7px; }
+.bugops-management-title span { font-size: 11px; opacity: .62; }
+.bugops-management-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.bugops-management-fields label, .bugops-notes-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.bugops-management-fields label > span, .bugops-notes-field > span { font-size: 12px; font-weight: 700; opacity: .8; }
+.bugops-management-panel select, .bugops-management-panel textarea {
+  width: 100%; min-width: 0; box-sizing: border-box; color: inherit;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16);
+  border-radius: 8px; padding: 10px 11px; font: inherit;
+}
+.bugops-management-panel select option { color: #101827; }
+.bugops-notes-field { margin-top: 13px; }
+.bugops-management-panel textarea { resize: vertical; line-height: 1.5; }
+.bugops-save-button, .bugops-duplicate-row button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 0; border-radius: 8px; padding: 10px 14px; margin-top: 12px;
+  background: #e9b949; color: #182033; font-weight: 800; cursor: pointer;
+}
+.bugops-save-button:disabled, .bugops-duplicate-row button:disabled { opacity: .55; cursor: not-allowed; }
+.bugops-duplicate-title { justify-content: flex-start; margin-top: 19px; margin-bottom: 8px; }
+.bugops-duplicate-row { display: flex; gap: 8px; align-items: center; }
+.bugops-duplicate-row select { flex: 1; }
+.bugops-duplicate-row button { margin-top: 0; white-space: nowrap; }
+.bugops-action-error, .bugops-action-success {
+  display: flex; align-items: center; gap: 7px; margin: 10px 0 0;
+  font-size: 12px; line-height: 1.45;
+}
+.bugops-action-error { color: #ff8e8e; }
+.bugops-action-success { color: #8de0b1; }
+@media (max-width: 620px) {
+  .bugops-management-fields { grid-template-columns: 1fr; }
+  .bugops-duplicate-row { align-items: stretch; flex-direction: column; }
+}
+
+/* Fixed / announce-to-Discord */
+.bugops-actions { white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.bugops-fixed-btn, .bugops-fixed-badge {
+  display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+  padding: 5px 10px; font-size: 11px; font-weight: 800;
+}
+.bugops-fixed-btn { border: 1px solid rgba(141,224,177,.55); background: transparent; color: #8de0b1; cursor: pointer; }
+.bugops-fixed-btn:hover { background: rgba(141,224,177,.14); }
+.bugops-fixed-badge { background: rgba(141,224,177,.16); color: #8de0b1; }
+.bugops-fix-panel { margin: 18px 0 0; }
+.bugops-fix-open {
+  display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 8px;
+  padding: 10px 14px; background: #3ecf8e; color: #08261a; font-weight: 800; cursor: pointer;
+}
+.bugops-fix-confirm, .bugops-fix-done {
+  padding: 14px 16px; border: 1px solid rgba(141,224,177,.4); border-radius: 12px;
+  background: rgba(62,207,142,.08); display: flex; flex-direction: column; gap: 8px;
+}
+.bugops-fix-done strong { display: inline-flex; align-items: center; gap: 7px; color: #8de0b1; }
+.bugops-fix-done span { font-size: 11px; opacity: .65; }
+.bugops-fix-done p, .bugops-fix-confirm p { margin: 0; font-size: 12px; line-height: 1.5; opacity: .85; }
+.bugops-fix-confirm label { display: flex; flex-direction: column; gap: 7px; }
+.bugops-fix-confirm label > span { font-size: 12px; font-weight: 700; opacity: .8; }
+.bugops-fix-confirm textarea {
+  width: 100%; box-sizing: border-box; color: inherit; font: inherit; line-height: 1.5; resize: vertical;
+  background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.16); border-radius: 8px; padding: 10px 11px;
+}
+.bugops-fix-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bugops-fix-actions .bugops-save-button { margin-top: 0; }
+.bugops-fix-cancel {
+  border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit;
+  border-radius: 8px; padding: 10px 14px; font-weight: 700; cursor: pointer;
+}

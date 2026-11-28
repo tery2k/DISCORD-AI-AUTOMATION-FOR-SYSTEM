@@ -1,0 +1,367 @@
+/* ==========================================================================
+   Headquarters "full stage": the isometric office fills the whole main area.
+   The overview (stats, agents, activity, department) lives in small HUD panels
+   tucked into the empty corners around the office. Text never goes below 10px.
+   ========================================================================== */
+
+.main-content.hq-mode {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hq-stage {
+  position: relative;
+  height: 100vh;
+  min-height: 560px;
+  overflow: hidden;
+  background: #202640;
+}
+
+/* ---- the world itself ---- */
+.hq-stage .hq-world.world-pixi {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  box-shadow: none;
+}
+.hq-stage .hq-world .isometric-world-canvas {
+  width: 100%;
+  height: 100%;
+}
+/* lighter vignette so the corner panels sit on readable ground */
+.hq-stage .hq-world.world-pixi::before {
+  box-shadow: inset 0 0 120px rgba(8, 11, 24, 0.5);
+}
+
+/* ---- live badges floating above each desk ---- */
+.hq-badges {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.hq-badge {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 3px 7px;
+  background: rgba(23, 26, 48, 0.94);
+  border: 2px solid #424866;
+  color: #aeb3cb;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 #0f1224;
+}
+.hq-badge.tone-gold { color: #f6c85f; border-color: #8a7338; }
+.hq-badge.tone-coral { color: #ff8e8e; border-color: #a04a4a; }
+.hq-badge.tone-purple { color: #c4b2f5; border-color: #6d5aa6; }
+.hq-badge.tone-idle { color: #62d6a5; border-color: #39765f; }
+.hq-badge.tone-off { color: #8087a6; }
+
+/* ---- slim toolbar ---- */
+.hq-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 18px;
+  background: linear-gradient(to bottom, rgba(23, 26, 48, 0.96), rgba(23, 26, 48, 0.6));
+  border-bottom: 1px solid #343852;
+}
+.hq-title { min-width: 0; }
+.hq-title .eyebrow { display: block; font-size: 9px; }
+.hq-title h1 {
+  margin: 3px 0 0;
+  font-size: 17px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hq-top-actions { display: flex; align-items: center; gap: 8px; }
+.hq-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border: 1px solid #424866;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  white-space: nowrap;
+}
+.hq-live small { color: #8087a6; font-size: 10px; font-weight: 400; letter-spacing: 0; }
+.hq-live.is-online { color: #62d6a5; }
+.hq-live.is-offline { color: #ff8e8e; }
+.hq-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  background: #292d4b;
+  border: 1px solid #424866;
+  color: #e7e8f0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.hq-btn:hover { color: #f6c85f; border-color: #8a7338; }
+.hq-btn[aria-pressed="true"] { border-color: #8a7338; }
+.hq-btn-count {
+  min-width: 17px;
+  padding: 1px 5px;
+  background: #f6c85f;
+  color: #171a30;
+  font-size: 10px;
+  text-align: center;
+}
+
+/* ---- HUD panels ---- */
+.hq-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.hq-panel {
+  position: absolute;
+  pointer-events: auto;
+  background: rgba(23, 26, 48, 0.9);
+  border: 2px solid #424866;
+  box-shadow: 4px 4px 0 #0f1224;
+  padding: 10px;
+}
+.hq-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.hq-panel-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.hq-panel-head span { color: #8087a6; font-size: 9px; letter-spacing: 0.8px; }
+
+/* top-left: 2x2 stat tiles */
+.hq-stats {
+  top: 68px;
+  left: 14px;
+  width: 232px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.hq-stat {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 9px;
+  background: #1a1d34;
+  border: 1px solid #30354f;
+}
+.hq-stat svg { color: #f6c85f; }
+.hq-stat strong { font-size: 20px; line-height: 1.1; }
+.hq-stat span {
+  color: #9298b5;
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  overflow-wrap: anywhere;
+}
+
+/* top-right: activity log */
+.hq-log {
+  top: 68px;
+  right: 14px;
+  width: 268px;
+  max-height: 36vh;
+  display: flex;
+  flex-direction: column;
+}
+.hq-log-list { overflow-y: auto; min-height: 0; }
+.hq-log-row {
+  display: flex;
+  gap: 7px;
+  padding: 7px 0;
+  border-top: 1px solid #30354f;
+}
+.hq-log-mark { color: #f6c85f; font-size: 14px; line-height: 1.1; }
+.hq-log-row strong,
+.hq-log-row small { display: block; }
+.hq-log-row strong { font-size: 11px; overflow-wrap: anywhere; }
+.hq-log-row small { margin-top: 2px; color: #9298b5; font-size: 10px; }
+.hq-empty { margin: 0; color: #9298b5; font-size: 11px; line-height: 1.5; }
+
+/* bottom-left: AI employees */
+.hq-agents {
+  bottom: 40px;
+  left: 14px;
+  width: 258px;
+}
+.hq-agent {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid #30354f;
+  color: #e7e8f0;
+  text-align: left;
+  cursor: pointer;
+}
+.hq-agent:hover strong { color: #f6c85f; }
+.hq-agent-name { flex: 1; min-width: 0; }
+.hq-agent-name strong,
+.hq-agent-name small { display: block; }
+.hq-agent-name strong { font-size: 12px; }
+.hq-agent-name small {
+  margin-top: 1px;
+  color: #9298b5;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hq-agent em { font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: 0.6px; }
+.hq-agent em.online { color: #62d6a5; }
+.hq-agent em.inactive { color: #8087a6; }
+.hq-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; }
+.hq-dot.online { background: #62d6a5; box-shadow: 0 0 9px #62d6a566; }
+.hq-dot.inactive { background: #8087a6; }
+
+/* bottom-right: selected department */
+.hq-dept {
+  bottom: 40px;
+  right: 14px;
+  width: 300px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.hq-dept-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  display: grid;
+  place-items: center;
+  background: #343852;
+}
+.hq-dept-text { flex: 1; min-width: 0; }
+.hq-dept-text .eyebrow { font-size: 9px; }
+.hq-dept-text h2 { margin: 3px 0; font-size: 14px; }
+.hq-dept-text p { margin: 0; color: #aeb3cb; font-size: 11px; line-height: 1.4; }
+.hq-dept-status { color: #f6c85f; font-size: 10px; letter-spacing: 0.8px; align-self: flex-start; }
+
+/* bottom hint */
+.hq-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  z-index: 5;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  background: rgba(23, 26, 48, 0.85);
+  border: 2px solid #424866;
+  color: #aeb3cb;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---- reports drawer (Discord reports, formerly always open on the page) ---- */
+.hq-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(8, 11, 24, 0.62);
+}
+.hq-drawer {
+  position: relative;
+  width: min(620px, 100%);
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px 22px;
+  background: #171a30;
+  border-left: 2px solid #424866;
+}
+.hq-drawer-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: #292d4b;
+  border: 1px solid #424866;
+  color: #e7e8f0;
+  cursor: pointer;
+}
+.hq-drawer .discord-reports { margin: 8px 0 0; }
+.hq-drawer .discord-reports-grid { grid-template-columns: 1fr; }
+
+/* ---- narrow screens: stack toolbar, world, then panels ---- */
+@media (max-width: 900px) {
+  .hq-stage {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .hq-top {
+    position: relative;
+    order: 0;
+    height: auto;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+  .hq-stage .hq-world.world-pixi {
+    position: relative;
+    order: 1;
+    inset: auto;
+    height: 62vh;
+    min-height: 360px;
+  }
+  .hq-hud {
+    position: static;
+    order: 2;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 10px;
+    padding: 12px 14px;
+    pointer-events: auto;
+  }
+  .hq-panel {
+    position: static;
+    width: auto;
+    max-height: none;
+  }
+  .hq-hint { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hq-badge { transition: none; }
+}

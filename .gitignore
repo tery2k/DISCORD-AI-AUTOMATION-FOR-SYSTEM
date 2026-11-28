@@ -1,0 +1,18 @@
+# secrets & local data
+.env
+.env.local
+*.sqlite3
+# python
+.venv/
+venv/
+__pycache__/
+*.pyc
+# node
+node_modules/
+dist/
+*.log
+# os/editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
