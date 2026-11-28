@@ -119,7 +119,7 @@ class FileSelectionTests(unittest.IsolatedAsyncioTestCase):
             pass
         original_client, original_chat = ai_engine._get_client, ai_engine._chat_json
 
-        async def fake_chat(client, messages, max_tokens):
+        async def fake_chat(client, messages, max_tokens, model=None):
             return {"paths": ["a.py", "../../etc/passwd", "a.py", "b.py", 7, "notinrepo.py"]}
 
         ai_engine._get_client = lambda: FakeClient()
@@ -153,7 +153,7 @@ class AnalyzeBugEndToEndTests(unittest.IsolatedAsyncioTestCase):
             pass
         original_client, original_chat = ai_engine._get_client, ai_engine._chat_json
 
-        async def fake_chat(client, messages, max_tokens):
+        async def fake_chat(client, messages, max_tokens, model=None):
             return {
                 "category": "Security", "severity": "high",
                 "root_cause": "Hypothesis: plaintext password compare.",
@@ -238,7 +238,7 @@ class AnalyzeBugRepoMatchTests(unittest.TestCase):
                            "matches": [{"path": "app/auth.py", "snippet": "return False", "why": "fallthrough"}]},
         }
 
-        async def fake_chat(client, messages, max_tokens):
+        async def fake_chat(client, messages, max_tokens, model=None):
             self.assertIn("Local keyword search", messages[1]["content"])
             return fake
 

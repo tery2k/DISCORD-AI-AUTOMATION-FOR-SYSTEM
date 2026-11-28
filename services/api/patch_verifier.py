@@ -372,6 +372,7 @@ async def run_verification(*, report_id: int, title: str, root_cause: str, patch
         result["baseline"] = {"exit_code": b_code, "timed_out": b_timeout, "output_tail": b_out[-1500:]}
 
         current, touched = list(patches), []
+        attempts: list[dict[str, Any]] = []  # chat-history equivalent: what earlier rounds tried and what happened
         passed_round = 0
         for round_no in range(1, cfg.patch_verify_max_rounds + 1):
             round_started = time.monotonic()
@@ -405,11 +406,16 @@ async def run_verification(*, report_id: int, title: str, root_cause: str, patch
                 proposed = await repair({
                     "report_id": report_id, "title": title, "root_cause": root_cause, "round": round_no,
                     "command": cfg.patch_verify_command, "output": feedback, "files": files,
-                    "touched": list(touched),
+                    "touched": list(touched), "history": list(attempts),
                 })
             except Exception:
                 log.exception("Repair step failed for bug #%s", report_id)
                 proposed = []
+            attempts.append({
+                "round": round_no, "patches": [dict(p) for p in current], "applied": list(changed),
+                "problems": list(problems), "exit_code": exit_code, "timed_out": timed_out,
+                "output_tail": feedback[-1500:],
+            })
             if not proposed:
                 result["reason"] = "The model had no further patch to try (see service logs if this looks wrong)."
                 break

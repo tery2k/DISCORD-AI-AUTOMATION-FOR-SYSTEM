@@ -29,6 +29,20 @@ export type AiRepoMatch = {
   files_checked?: string[];
 };
 
+export type AiResearch = {
+  status?: "exists" | "partial" | "missing" | "unclear" | string;
+  summary?: string;
+  evidence?: { path: string; line?: number; snippet?: string; why?: string }[];
+  searched_terms?: string[];
+  files_read?: string[];
+  not_checked?: string[];
+  notes?: string[];
+  steps?: number;
+  max_steps?: number;
+  backend?: string;
+  model?: string;
+};
+
 export type AiEvidence = { path: string; line?: number; snippet?: string; why?: string };
 
 export type AiUnderstanding = {
@@ -72,6 +86,7 @@ export type AiAnalysis = {
   verdict?: AiVerdict;
   root_cause_analysis?: AiRootCause;
   repo_match?: AiRepoMatch;
+  research?: AiResearch;
   todo_list?: AiTodo[];
   patches?: AiPatch[];
   category?: string;
@@ -95,6 +110,13 @@ const MATCH_LABELS: Record<string, string> = {
   related_code_only: "Related code only",
   no_match: "No match found",
   not_checked: "Not checked",
+};
+
+const RESEARCH_LABELS: Record<string, string> = {
+  exists: "Feature exists in the code",
+  partial: "Partly in the code",
+  missing: "Not found in the code",
+  unclear: "Unclear",
 };
 
 const VERDICT_LABELS: Record<string, string> = {
@@ -390,6 +412,43 @@ export default function AiAnalysisView({ analysis, reportId }: { analysis: AiAna
               <List items={analysis.understanding.clarifying_questions} />
             </>
           )}
+        </Section>
+      )}
+
+      {analysis.research?.status && (
+        <Section title="Does this feature exist in the app? (AI research)" count={analysis.research.evidence?.length ?? 0} open>
+          <p className="ai-text">
+            <span className={`ai-research ai-research-${analysis.research.status}`}>
+              {RESEARCH_LABELS[analysis.research.status] || analysis.research.status}
+            </span>{" "}
+            {analysis.research.summary}
+          </p>
+          {(analysis.research.evidence || []).map((item, index) => (
+            <div className="ai-code" key={`${item.path}-${index}`}>
+              <div className="ai-code-bar">
+                <span>
+                  {item.path}
+                  {item.line ? `:${item.line}` : ""}
+                </span>
+              </div>
+              <pre>
+                <code>{item.snippet}</code>
+              </pre>
+              {item.why && <p className="ai-muted">{item.why}</p>}
+            </div>
+          ))}
+          {(analysis.research.searched_terms || []).length > 0 && (
+            <p className="ai-muted">Searched for: {(analysis.research.searched_terms || []).join(", ")}</p>
+          )}
+          {(analysis.research.notes || []).map((note, index) => (
+            <p className="ai-muted" key={index}>
+              {note}
+            </p>
+          ))}
+          <p className="ai-muted">
+            {analysis.research.steps ?? 0}/{analysis.research.max_steps ?? "?"} research step(s), {analysis.research.backend} search
+            {analysis.research.model ? `, model ${analysis.research.model}` : ""}. Snippets were verified against the code by a script.
+          </p>
         </Section>
       )}
 

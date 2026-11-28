@@ -115,6 +115,11 @@
 .ai-match-related_code_only { color: #8fb4ff; }
 .ai-match-no_match { color: #62d6a5; }
 .ai-match-not_checked { color: #9ba1bf; }
+.ai-research { display: inline-block; padding: 2px 8px; margin-right: 6px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
+.ai-research-exists { color: #62d6a5; }
+.ai-research-partial { color: #e9b949; }
+.ai-research-missing { color: #ff9f5a; }
+.ai-research-unclear { color: #9ba1bf; }
 
 .ai-verdict { display: inline-block; padding: 2px 8px; margin-right: 6px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
 .ai-verdict-confirmed_bug { color: #ff6b6b; }

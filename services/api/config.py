@@ -34,6 +34,16 @@ class Settings:
     llm_base_url: str = os.getenv("LLM_BASE_URL", "http://127.0.0.1:31415/v1").strip()
     llm_api_key: str = _secret("LLM_API_KEY")
     llm_model: str = os.getenv("LLM_MODEL", "auto").strip() or "auto"
+    # Optional stronger model used ONLY for the patch-repair step (generate -> execute -> debug). Empty = use LLM_MODEL.
+    llm_repair_model: str = os.getenv("LLM_REPAIR_MODEL", "").strip()
+    # Optional strong model for the heavy reasoning stages (repository research + final diagnosis). The cheap stages
+    # (problem understanding, file picking) keep using LLM_MODEL. Empty = use LLM_MODEL everywhere.
+    llm_strong_model: str = os.getenv("LLM_STRONG_MODEL", "").strip()
+    # AI research stage: searches the real code (several search/read steps) to check whether the reported feature exists.
+    research_enabled: bool = os.getenv("RESEARCH_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+    research_max_steps: int = int(os.getenv("RESEARCH_MAX_STEPS", "6"))
+    # Local git clone to search with `git grep` (best). Empty = PATCH_VERIFY_REPO_PATH, else GitHub code search.
+    research_repo_path: str = os.getenv("RESEARCH_REPO_PATH", "").strip()
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "120"))
     ai_auto_analyze: bool = os.getenv("AI_AUTO_ANALYZE", "true").strip().lower() in ("1", "true", "yes", "on")
     github_repository: str = os.getenv("GITHUB_REPOSITORY", "").strip().strip("/")
@@ -72,6 +82,8 @@ class Settings:
             raise RuntimeError("API_PORT must be between 1 and 65535.")
         if self.github_repository and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.github_repository):
             raise RuntimeError("GITHUB_REPOSITORY must use owner/repository format.")
+        if not (1 <= self.research_max_steps <= 12):
+            raise RuntimeError("RESEARCH_MAX_STEPS must be between 1 and 12.")
         if not (1 <= self.patch_verify_max_rounds <= 10):
             raise RuntimeError("PATCH_VERIFY_MAX_ROUNDS must be between 1 and 10.")
         if self.patch_verify_timeout <= 0:

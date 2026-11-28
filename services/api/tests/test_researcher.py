@@ -152,7 +152,7 @@ class RootCauseTests(unittest.TestCase):
 
 class AnalyzeBugResearcherTests(unittest.TestCase):
     def run_analysis(self, fake, understanding=None):
-        async def fake_chat(client, messages, max_tokens):
+        async def fake_chat(client, messages, max_tokens, model=None):
             self.assertIn("AI SENIOR RESEARCHER", messages[0]["content"])
             if understanding:
                 self.assertIn("Stage 1 problem understanding", messages[1]["content"])

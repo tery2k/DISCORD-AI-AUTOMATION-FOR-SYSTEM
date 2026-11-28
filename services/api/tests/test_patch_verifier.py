@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -253,6 +254,60 @@ class LoopTests(VerifierBase):
         self.assertNotIn(b"\n\n", blob.replace(b"\r\n", b""))
 
 
+    async def test_repair_receives_history_of_earlier_rounds(self):
+        seen = []
+
+        async def repair(ctx):
+            seen.append(ctx["history"])
+            if ctx["round"] == 1:
+                return [patch("calc.py", "return a * b", "return a / b")]  # still wrong
+            return [patch("calc.py", "return a / b", "return a + b")]
+
+        cfg = replace(self.cfg, patch_verify_max_rounds=4)
+        result = await self.run_loop([patch("calc.py", "return a - b", "return a * b")], repair, cfg=cfg)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0], [])                                   # first repair: no earlier repair rounds
+        self.assertEqual([h["round"] for h in seen[1]], [1])            # second repair sees round 1
+        self.assertEqual(seen[1][0]["patches"][0]["after"], "return a * b")
+        self.assertNotEqual(seen[1][0]["exit_code"], 0)
+
+
+class RepairModelTests(unittest.IsolatedAsyncioTestCase):
+    async def _run(self, repair_model, history=None):
+        captured = {}
+
+        async def fake_chat(client, messages, max_tokens, model=None):
+            captured["model"] = model
+            captured["user"] = messages[1]["content"]
+            return {"patches": []}
+
+        cfg = replace(settings, llm_repair_model=repair_model)
+        with mock.patch.object(ai_engine, "_get_client", return_value=object()), \
+                mock.patch.object(ai_engine, "_chat_json", fake_chat), \
+                mock.patch.object(ai_engine, "settings", cfg):
+            await ai_engine.repair_patches({"title": "t", "root_cause": "r", "round": 2, "command": "pytest",
+                                            "output": "boom", "files": [], "history": history})
+        return captured
+
+    async def test_repair_uses_the_repair_model_when_set(self):
+        self.assertEqual((await self._run("strong-model"))["model"], "strong-model")
+
+    async def test_repair_falls_back_to_default_model_when_unset(self):
+        self.assertIsNone((await self._run(""))["model"])
+
+    async def test_history_is_sent_bounded(self):
+        history = [{"round": i, "patches": [{"path": "a.py", "explanation": "e", "before": "b" * 5000, "after": "a" * 5000}],
+                    "applied": ["a.py"], "problems": [], "exit_code": 1, "timed_out": False, "output_tail": "x" * 9000}
+                   for i in range(1, 8)]
+        user = (await self._run("", history))["user"]
+        payload = json.loads(user.split("\n\nCurrent repository files")[0].split("attempt:\n", 1)[1])
+        prev = payload["previous_attempts"]
+        self.assertEqual([h["round"] for h in prev], [4, 5, 6, 7])      # only the latest rounds
+        self.assertLessEqual(len(prev[0]["output_tail"]), 1500)
+        self.assertLessEqual(len(prev[0]["patches_tried"][0]["after"]), 800)
+
+
 class SkipTests(VerifierBase):
     async def test_skipped_when_not_configured(self):
         async def repair(ctx):
@@ -319,7 +374,7 @@ class RepairStepTests(unittest.IsolatedAsyncioTestCase):
             {"path": "calc.py", "before": "return INVENTED", "after": "return 1", "explanation": "made up"},
         ]}
 
-        async def fake_chat(client, messages, max_tokens):
+        async def fake_chat(client, messages, max_tokens, model=None):
             self.assertIn("untrusted", messages[1]["content"].lower())
             return raw
 

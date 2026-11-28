@@ -22,10 +22,11 @@ from database import (
 )
 from ai_engine import (
     analyze_bug, check_connection, close_ai_client, get_last_error, search_terms_for_report, select_relevant_files,
-    understand_report, repair_patches,
+    understand_report, repair_patches, investigate_repo,
 )
 import github_reader
 import patch_verifier
+import repo_search
 import spark_db
 import spark_engine
 import spark_service
@@ -82,6 +83,40 @@ async def gather_source_files(report_id: int, title: str, body: str, tags: list[
         return []
 
 
+async def run_research(title: str, body: str, tags: list[str], understanding: dict | None) -> tuple[dict | None, list[dict[str, str]]]:
+    """Research stage: multi-step search of the real code for the reported feature. Never raises; (None, []) = skipped."""
+    if not settings.research_enabled:
+        return None, []
+    try:
+        backend = await asyncio.to_thread(repo_search.get_backend)
+        if backend is None:
+            return None, []
+        return await investigate_repo(title, body, tags, understanding, backend)
+    except Exception:
+        log.exception("Research stage crashed; continuing with the normal analysis")
+        return None, []
+
+
+def format_research_notes(research: dict | None) -> str:
+    """Readable 'does this feature exist?' block for investigation_notes (the dashboard shows notes)."""
+    if not research:
+        return ""
+    label = {"exists": "EXISTS in the code", "partial": "PARTLY in the code", "missing": "NOT FOUND in the code",
+             "unclear": "UNCLEAR"}.get(research.get("status"), "UNCLEAR")
+    lines = [f"Feature check: {label} ({research.get('backend', '?')} search, {research.get('steps', 0)}/"
+             f"{research.get('max_steps', '?')} steps, model {research.get('model', '?')})"]
+    if research.get("summary"):
+        lines.append(str(research["summary"]))
+    for item in research.get("evidence", []):
+        first = (item.get("snippet") or "").splitlines()[0][:120] if item.get("snippet") else ""
+        lines.append(f"  - {item['path']}:{item.get('line', '?')}  {first}")
+    if research.get("searched_terms"):
+        lines.append("Searched for: " + ", ".join(research["searched_terms"]))
+    for note in research.get("notes", []):
+        lines.append(f"Note: {note}")
+    return "\n".join(lines) + "\n"
+
+
 def format_ai_notes(result: dict) -> str:
     """Readable plain-text version stored in investigation_notes (the dashboard shows the structured data)."""
     steps = "\n".join(f"- {step}" for step in result["investigation_steps"])
@@ -124,10 +159,12 @@ def format_ai_notes(result: dict) -> str:
         + (f"Causal chain:\n{chain}\n" if chain else "")
         + (f"Contributing factors:\n{contributing}\n" if contributing else "")
     )
+    research_block = format_research_notes(result.get("research"))
     return (
         "PIXEL BUG AGENT — AI-GENERATED PRELIMINARY DIAGNOSIS\n"
         "Review and verify before changing source code.\n\n"
         f"{researcher}\n"
+        + (f"{research_block}\n" if research_block else "") +
         f"Category: {result['category']}\n"
         f"AI Suggested Severity: {result['severity']}\n"
         f"Repository match: {match_text}\n"
@@ -151,9 +188,17 @@ async def analyze_and_update_report(report_id: int, title: str, body: str, tags:
             await asyncio.to_thread(set_ai_state, report_id, "Analyzing", "")
             # Researcher flow: (1) understand the problem, (2) look for it in the repo, (3) verdict + major cause.
             understanding = await understand_report(title, body, tags)
-            source_files = await gather_source_files(report_id, title, body, tags, understanding)
+            # (2) research: several real search/read steps to check whether the reported feature already exists.
+            research, research_files = await run_research(title, body, tags, understanding)
+            source_files = list(research_files)
+            if len(source_files) < 3:  # thin research (or none): top up with the classic file picker + code search
+                extra = await gather_source_files(report_id, title, body, tags, understanding)
+                have = {f["path"] for f in source_files}
+                source_files += [f for f in extra if f["path"] not in have]
+            if research:
+                log.info("Research for bug #%s: %s after %s step(s)", report_id, research.get("status"), research.get("steps"))
 
-            result = await analyze_bug(title, body, tags, source_files, understanding)
+            result = await analyze_bug(title, body, tags, source_files, understanding, research)
             if not result:
                 await asyncio.to_thread(
                     set_ai_state, report_id, "Failed",
@@ -546,6 +591,11 @@ def ai_status():
         "auto_analyze": settings.ai_auto_analyze,
         "base_url": settings.llm_base_url,
         "model": settings.llm_model,
+        "strong_model": settings.llm_strong_model or settings.llm_model,
+        "repair_model": settings.llm_repair_model or settings.llm_strong_model or settings.llm_model,
+        "research": {"enabled": settings.research_enabled, "max_steps": settings.research_max_steps,
+                     "backend": ("local" if repo_search.local_repo_path() else
+                                 "github" if (settings.github_token and settings.github_repository) else "none")},
         "last_error": get_last_error(),
         "github_configured": bool(settings.github_token and settings.github_repository),
         "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
