@@ -176,37 +176,37 @@ All backend settings live in `services/api/.env`. **Use placeholders below as a 
 | `SPARK_MIN_SCORE`              | No                                 | Minimum score to send, default `60`                                                                                                                                                      |
 | `SPARK_AUTO_NOTIFY`            | No                                 | `true` = scheduled runs also post to Discord; default `false`                                                                                                                            |
 | `SPARK_GROUP_THRESHOLD`        | No                                 | Similarity threshold for grouping suggestions, default `0.4`                                                                                                                             |
-| `PATCH_VERIFY_ENABLED` | No | `true` turns on the patch verification loop (default `false`) |
-| `PATCH_VERIFY_REPO_PATH` | If verifying | Local git checkout of your app. Used through a temporary worktree, never modified |
-| `PATCH_VERIFY_COMMAND` | If verifying | Test command, run without a shell from the repo root (e.g. `python -m unittest discover`) |
-| `PATCH_VERIFY_MAX_ROUNDS` | No | Max patch → test → repair rounds, 1–10, default `3` |
-| `PATCH_VERIFY_TIMEOUT` | No | Seconds per test run, default `180` |
-| `PATCH_VERIFY_DOCKER_IMAGE` | No | Run the command in this Docker image with `--network none` (Docker mode is not covered by the automated tests) |
-| `PATCH_GIT_COMMIT` | No | Commit a passing patch to a new local branch, default `true` |
-| `PATCH_GIT_BRANCH_PREFIX` | No | Branch name prefix, default `ai/bug-` |
+| `PATCH_VERIFY_ENABLED`         | No                                 | `true` turns on the patch verification loop (default `false`)                                                                                                                            |
+| `PATCH_VERIFY_REPO_PATH`       | If verifying                       | Local git checkout of your app. Used through a temporary worktree, never modified                                                                                                        |
+| `PATCH_VERIFY_COMMAND`         | If verifying                       | Test command, run without a shell from the repo root (e.g. `python -m unittest discover`)                                                                                                |
+| `PATCH_VERIFY_MAX_ROUNDS`      | No                                 | Max patch → test → repair rounds, 1–10, default `3`                                                                                                                                      |
+| `PATCH_VERIFY_TIMEOUT`         | No                                 | Seconds per test run, default `180`                                                                                                                                                      |
+| `PATCH_VERIFY_DOCKER_IMAGE`    | No                                 | Run the command in this Docker image with `--network none` (Docker mode is not covered by the automated tests)                                                                           |
+| `PATCH_GIT_COMMIT`             | No                                 | Commit a passing patch to a new local branch, default `true`                                                                                                                             |
+| `PATCH_GIT_BRANCH_PREFIX`      | No                                 | Branch name prefix, default `ai/bug-`                                                                                                                                                    |
 | `SPARK_LLM_MODEL`              | No                                 | Spark-only model override (defaults to `LLM_MODEL`)                                                                                                                                      |
 
 ## API reference
 
 When `BUG_API_TOKEN` is set, every `/api/*` route needs `Authorization: Bearer <token>`.
 
-| Method | Route                                                        | Purpose                                              |
-| ------ | ------------------------------------------------------------ | ---------------------------------------------------- |
-| GET    | `/health`                                                    | Service health                                       |
-| GET    | `/api/agency/overview`                                       | Command-center status, bug counts, recent reports    |
-| GET    | `/api/ai/status`                                             | Whether AI/GitHub are configured, active analyses    |
-| GET    | `/api/bugs`                                                  | List reports (`limit`, `status`, `severity` filters) |
-| GET    | `/api/bugs/{id}`                                             | Report detail with structured AI analysis            |
-| PATCH  | `/api/bugs/{id}`                                             | Update status, severity, or notes                    |
-| POST   | `/api/bugs/{id}/fixed`                                       | Mark Resolved and announce in Discord                |
-| POST   | `/api/bugs/{id}/duplicate`                                   | Link a duplicate report                              |
-| POST   | `/api/bugs/{id}/reanalyze`                                   | Re-run AI analysis (409 if already running)          |
-| POST | `/api/bugs/{id}/verify` | Run the patch verification loop now (409 if running, 422 if disabled / not configured / no patch) |
-| GET | `/api/bugs/{id}/patch` | Unified diff as plain text: the tested final diff if verification passed, otherwise the AI's original verified patches (404 if none) |
-| GET    | `/api/repository/files`, `/api/repository/file?path=`        | Allowlisted read-only source browsing                |
-| GET    | `/api/spark/status`, `/suggestions`, `/ideas`, `/runs`       | Spark data                                           |
-| POST   | `/api/spark/evaluate`                                        | Run an evaluation now                                |
-| POST   | `/api/spark/ideas/{group_id}/send` · `/dismiss` · `/restore` | Manage an idea                                       |
+| Method | Route                                                        | Purpose                                                                                                                              |
+| ------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/health`                                                    | Service health                                                                                                                       |
+| GET    | `/api/agency/overview`                                       | Command-center status, bug counts, recent reports                                                                                    |
+| GET    | `/api/ai/status`                                             | Whether AI/GitHub are configured, active analyses                                                                                    |
+| GET    | `/api/bugs`                                                  | List reports (`limit`, `status`, `severity` filters)                                                                                 |
+| GET    | `/api/bugs/{id}`                                             | Report detail with structured AI analysis                                                                                            |
+| PATCH  | `/api/bugs/{id}`                                             | Update status, severity, or notes                                                                                                    |
+| POST   | `/api/bugs/{id}/fixed`                                       | Mark Resolved and announce in Discord                                                                                                |
+| POST   | `/api/bugs/{id}/duplicate`                                   | Link a duplicate report                                                                                                              |
+| POST   | `/api/bugs/{id}/reanalyze`                                   | Re-run AI analysis (409 if already running)                                                                                          |
+| POST   | `/api/bugs/{id}/verify`                                      | Run the patch verification loop now (409 if running, 422 if disabled / not configured / no patch)                                    |
+| GET    | `/api/bugs/{id}/patch`                                       | Unified diff as plain text: the tested final diff if verification passed, otherwise the AI's original verified patches (404 if none) |
+| GET    | `/api/repository/files`, `/api/repository/file?path=`        | Allowlisted read-only source browsing                                                                                                |
+| GET    | `/api/spark/status`, `/suggestions`, `/ideas`, `/runs`       | Spark data                                                                                                                           |
+| POST   | `/api/spark/evaluate`                                        | Run an evaluation now                                                                                                                |
+| POST   | `/api/spark/ideas/{group_id}/send` · `/dismiss` · `/restore` | Manage an idea                                                                                                                       |
 
 ## Tests
 
