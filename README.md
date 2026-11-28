@@ -40,6 +40,20 @@ Discord server ──► Bot + API (Python, :8765) ──► SQLite
 
 The AI only _suggests_. It never edits code, never claims to have run tests, and it cannot silently lower the intake severity.
 
+#### Patch verification loop (generate → execute → debug)
+
+Inspired by AutoGen's [AssistantAgent + UserProxyAgent code-execution pattern](https://microsoft.github.io/autogen/0.2/docs/notebooks/agentchat_auto_feedback_from_code_execution/), implemented natively in `patch_verifier.py` (no `autogen` dependency). Off by default.
+
+1. After the diagnosis is saved, the proposed patches are applied in a temporary `git worktree` of your **local checkout** (`PATCH_VERIFY_REPO_PATH`). Your working tree and current branch are never touched.
+2. Your test command (`PATCH_VERIFY_COMMAND`) runs once **before** the patch (baseline) and once after.
+3. If it fails, the real output and the patched files go back to the AI (`repair_patches`), which returns corrected patches. Each one is re-checked against the file text. This repeats up to `PATCH_VERIFY_MAX_ROUNDS`, or stops early if the AI has no further fix. Exit code 0 plays the role of `TERMINATE`.
+4. On success the change is **committed to a new local branch** (default `ai/bug-<id>-<slug>`) with a generated message that records the command, the round and the proof level. Nothing is pushed or merged. Review with `git diff HEAD...ai/bug-12-...`, merge with `git merge ai/bug-12-...`.
+5. The result is stored under `ai_analysis.verification` and appended to the report's notes. Your own note text is preserved.
+
+Safety rules: no shell, scrubbed environment (no Discord/GitHub/LLM keys reach the command), timeout with process-group kill, patches may **not** edit test files (tests are the oracle), repo git hooks are disabled for the commit, and `PATCH_VERIFY_DOCKER_IMAGE` runs the command with `--network none`. Local mode is not a security boundary against malicious repository code. Bug reports are untrusted input, so use Docker for repos you do not fully trust.
+
+"Verified" has two proof levels: **a failing test now passes** (the baseline was red), or **no regression only** (tests were already green, so nothing proved the bug is fixed). Add a failing test that reproduces the bug to get the stronger kind.
+
 ### Spark — idea evaluation
 
 1. Watches your suggestion channel(s) (text or forum channels).
@@ -162,6 +176,14 @@ All backend settings live in `services/api/.env`. **Use placeholders below as a 
 | `SPARK_MIN_SCORE`              | No                                 | Minimum score to send, default `60`                                                                                                                                                      |
 | `SPARK_AUTO_NOTIFY`            | No                                 | `true` = scheduled runs also post to Discord; default `false`                                                                                                                            |
 | `SPARK_GROUP_THRESHOLD`        | No                                 | Similarity threshold for grouping suggestions, default `0.4`                                                                                                                             |
+| `PATCH_VERIFY_ENABLED` | No | `true` turns on the patch verification loop (default `false`) |
+| `PATCH_VERIFY_REPO_PATH` | If verifying | Local git checkout of your app. Used through a temporary worktree, never modified |
+| `PATCH_VERIFY_COMMAND` | If verifying | Test command, run without a shell from the repo root (e.g. `python -m unittest discover`) |
+| `PATCH_VERIFY_MAX_ROUNDS` | No | Max patch → test → repair rounds, 1–10, default `3` |
+| `PATCH_VERIFY_TIMEOUT` | No | Seconds per test run, default `180` |
+| `PATCH_VERIFY_DOCKER_IMAGE` | No | Run the command in this Docker image with `--network none` (Docker mode is not covered by the automated tests) |
+| `PATCH_GIT_COMMIT` | No | Commit a passing patch to a new local branch, default `true` |
+| `PATCH_GIT_BRANCH_PREFIX` | No | Branch name prefix, default `ai/bug-` |
 | `SPARK_LLM_MODEL`              | No                                 | Spark-only model override (defaults to `LLM_MODEL`)                                                                                                                                      |
 
 ## API reference
@@ -179,6 +201,8 @@ When `BUG_API_TOKEN` is set, every `/api/*` route needs `Authorization: Bearer <
 | POST   | `/api/bugs/{id}/fixed`                                       | Mark Resolved and announce in Discord                |
 | POST   | `/api/bugs/{id}/duplicate`                                   | Link a duplicate report                              |
 | POST   | `/api/bugs/{id}/reanalyze`                                   | Re-run AI analysis (409 if already running)          |
+| POST | `/api/bugs/{id}/verify` | Run the patch verification loop now (409 if running, 422 if disabled / not configured / no patch) |
+| GET | `/api/bugs/{id}/patch` | Unified diff as plain text: the tested final diff if verification passed, otherwise the AI's original verified patches (404 if none) |
 | GET    | `/api/repository/files`, `/api/repository/file?path=`        | Allowlisted read-only source browsing                |
 | GET    | `/api/spark/status`, `/suggestions`, `/ideas`, `/runs`       | Spark data                                           |
 | POST   | `/api/spark/evaluate`                                        | Run an evaluation now                                |
@@ -191,7 +215,7 @@ cd services/api
 python -m unittest discover -s tests
 ```
 
-Current state: 62 tests, 51 passing. The 11 failures are all in `test_patch_report.py` and come from the unfinished Discord patch-report feature (see below).
+Current state: 120 tests, 109 passing. The 11 failures are all in `test_patch_report.py` and come from the unfinished Discord patch-report feature (see below).
 
 ## Project structure
 
@@ -205,6 +229,7 @@ ai-office/
 │   ├── github_reader.py        # Read-only GitHub source context
 │   ├── bug_service.py          # Bug "Fixed" announcements
 │   ├── patch_reporter.py       # Discord patch reports (in progress)
+│   ├── patch_verifier.py       # Apply patch -> run tests -> AI repair loop -> local git commit
 │   ├── spark_db.py / spark_engine.py / spark_service.py   # Spark
 │   ├── tests/
 │   ├── requirements.txt

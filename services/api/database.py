@@ -248,6 +248,52 @@ def save_ai_result(report_id: int, result: dict, notes: str):
     return get_report(report_id)
 
 
+def save_verification(report_id: int, verification: dict, notes_block: str = "", merge_notes=None):
+    """Attach a patch-verification result to an existing AI analysis.
+
+    Only touches the `verification` key of ai_result_json. The notes block (if given) is merged by
+    `merge_notes(existing, block)` so anything the owner wrote in investigation_notes is kept.
+    Returns the updated report, or None when the report has no stored analysis.
+    """
+    with connect() as db:
+        row = db.execute("SELECT ai_result_json, investigation_notes FROM bug_reports WHERE id = ?", (report_id,)).fetchone()
+        if row is None or not row["ai_result_json"]:
+            return None
+        try:
+            analysis = json.loads(row["ai_result_json"])
+        except (TypeError, json.JSONDecodeError):
+            return None
+        analysis["verification"] = verification
+        notes = row["investigation_notes"] or ""
+        if notes_block and merge_notes:
+            notes = merge_notes(notes, notes_block)[:20000]
+        db.execute(
+            "UPDATE bug_reports SET ai_result_json = ?, investigation_notes = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(analysis, ensure_ascii=False), notes, now_iso(), report_id),
+        )
+    return get_report(report_id)
+
+
+def reset_stale_verifications() -> int:
+    """A restart kills running verification tasks. Mark any leftover 'running' state as interrupted."""
+    fixed = 0
+    with connect() as db:
+        rows = db.execute("SELECT id, ai_result_json FROM bug_reports WHERE ai_result_json LIKE '%\"running\"%'").fetchall()
+        for row in rows:
+            try:
+                analysis = json.loads(row["ai_result_json"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            verification = analysis.get("verification")
+            if isinstance(verification, dict) and verification.get("status") == "running":
+                analysis["verification"] = {**verification, "status": "failed",
+                                            "reason": "Interrupted by a service restart. Run verification again."}
+                db.execute("UPDATE bug_reports SET ai_result_json = ? WHERE id = ?",
+                           (json.dumps(analysis, ensure_ascii=False), row["id"]))
+                fixed += 1
+    return fixed
+
+
 def record_fix(report_id: int, note: str, channel_id: str, message_id: str):
     """Mark a report Resolved after its "fixed" message was posted to Discord.
 

@@ -89,6 +89,34 @@ class BugDatabaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             database.link_duplicate(first, second)
 
+    def test_verification_is_attached_without_touching_the_analysis_or_owner_notes(self):
+        import patch_verifier
+        report_id = database.save_report(self.make_report())
+        self.assertIsNone(database.save_verification(report_id, {"status": "running"}))  # no analysis stored yet
+        database.save_ai_result(report_id, {"severity": "Low", "root_cause": "Hypothesis: x", "patches": [{"path": "a.py"}]}, "AI notes")
+        database.update_report(report_id, {"investigation_notes": "my own note"})
+
+        block = patch_verifier.format_summary({"status": "verified", "rounds": []})
+        report = database.save_verification(report_id, {"status": "verified", "rounds": []}, block, patch_verifier.merge_notes)
+        self.assertEqual(report["ai_analysis"]["verification"]["status"], "verified")
+        self.assertEqual(report["ai_analysis"]["root_cause"], "Hypothesis: x")
+        self.assertEqual(report["ai_analysis"]["patches"], [{"path": "a.py"}])
+        self.assertTrue(report["investigation_notes"].startswith("my own note"))
+        self.assertIn("VERIFIED", report["investigation_notes"])
+
+        again = database.save_verification(report_id, {"status": "failed", "rounds": []}, patch_verifier.format_summary({"status": "failed"}), patch_verifier.merge_notes)
+        self.assertEqual(again["investigation_notes"].count(patch_verifier.NOTES_MARKER), 1)
+
+    def test_stale_running_verifications_are_marked_failed_on_restart(self):
+        report_id = database.save_report(self.make_report())
+        database.save_ai_result(report_id, {"severity": "Low", "patches": []}, "notes")
+        database.save_verification(report_id, {"status": "running", "reason": "..."})
+        self.assertEqual(database.reset_stale_verifications(), 1)
+        verification = database.get_report(report_id)["ai_analysis"]["verification"]
+        self.assertEqual(verification["status"], "failed")
+        self.assertIn("restart", verification["reason"])
+        self.assertEqual(database.reset_stale_verifications(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

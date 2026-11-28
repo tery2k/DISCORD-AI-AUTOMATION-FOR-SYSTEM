@@ -48,6 +48,15 @@ class Settings:
     spark_auto_notify: bool = os.getenv("SPARK_AUTO_NOTIFY", "false").strip().lower() in ("1", "true", "yes", "on")
     spark_group_threshold: float = float(os.getenv("SPARK_GROUP_THRESHOLD", "0.4"))
     spark_llm_model: str = os.getenv("SPARK_LLM_MODEL", "").strip()
+    # Patch verification loop (generate -> execute -> debug). Off by default: it runs YOUR test command.
+    patch_verify_enabled: bool = os.getenv("PATCH_VERIFY_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    patch_verify_repo_path: str = os.getenv("PATCH_VERIFY_REPO_PATH", "").strip()
+    patch_verify_command: str = os.getenv("PATCH_VERIFY_COMMAND", "").strip()
+    patch_verify_max_rounds: int = int(os.getenv("PATCH_VERIFY_MAX_ROUNDS", "3"))
+    patch_verify_timeout: float = float(os.getenv("PATCH_VERIFY_TIMEOUT", "180"))
+    patch_verify_docker_image: str = os.getenv("PATCH_VERIFY_DOCKER_IMAGE", "").strip()
+    patch_git_commit: bool = os.getenv("PATCH_GIT_COMMIT", "true").strip().lower() in ("1", "true", "yes", "on")
+    patch_git_branch_prefix: str = os.getenv("PATCH_GIT_BRANCH_PREFIX", "ai/bug-").strip()
     allowed_origins: list[str] | None = None
 
     def __post_init__(self):
@@ -63,6 +72,12 @@ class Settings:
             raise RuntimeError("API_PORT must be between 1 and 65535.")
         if self.github_repository and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.github_repository):
             raise RuntimeError("GITHUB_REPOSITORY must use owner/repository format.")
+        if not (1 <= self.patch_verify_max_rounds <= 10):
+            raise RuntimeError("PATCH_VERIFY_MAX_ROUNDS must be between 1 and 10.")
+        if self.patch_verify_timeout <= 0:
+            raise RuntimeError("PATCH_VERIFY_TIMEOUT must be greater than 0 seconds.")
+        if not re.fullmatch(r"[A-Za-z0-9._/-]+", self.patch_git_branch_prefix or "ai/bug-") or ".." in self.patch_git_branch_prefix:
+            raise RuntimeError("PATCH_GIT_BRANCH_PREFIX may only contain letters, digits, '.', '_', '-' and '/'.")
         origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
         object.__setattr__(self, "allowed_origins", [origin.strip() for origin in origins.split(",") if origin.strip()])
 

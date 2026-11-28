@@ -17,13 +17,15 @@ import uvicorn
 from config import settings
 from database import (
     init_db, save_report, list_reports, get_report, update_report,
-    link_duplicate, set_ai_state, save_ai_result, connect as bug_db_connect,
+    link_duplicate, set_ai_state, save_ai_result, save_verification, reset_stale_verifications,
+    connect as bug_db_connect,
 )
 from ai_engine import (
     analyze_bug, check_connection, close_ai_client, get_last_error, search_terms_for_report, select_relevant_files,
-    understand_report,
+    understand_report, repair_patches,
 )
 import github_reader
+import patch_verifier
 import spark_db
 import spark_engine
 import spark_service
@@ -43,6 +45,8 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 
 ai_tasks: dict[int, asyncio.Task] = {}
 ai_semaphore = asyncio.Semaphore(2)
+verify_tasks: dict[int, asyncio.Task] = {}
+verify_lock = asyncio.Lock()  # one verification at a time: they share one local checkout and run real commands
 
 
 async def gather_source_files(report_id: int, title: str, body: str, tags: list[str],
@@ -160,6 +164,10 @@ async def analyze_and_update_report(report_id: int, title: str, body: str, tags:
             notes = format_ai_notes(result)
             await asyncio.to_thread(save_ai_result, report_id, result, notes)
             log.info("AI analysis completed for bug report #%s", report_id)
+            # The diagnosis is already saved and visible. Testing the patch can take minutes, so it runs afterwards,
+            # outside the analysis semaphore, and updates the same report when it finishes.
+            if settings.patch_verify_enabled and result.get("patches"):
+                schedule_verification(report_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -189,6 +197,48 @@ def schedule_ai_analysis(report_id: int, title: str, body: str, tags: list[str])
             error = done_task.exception()
             if error:
                 log.error("AI task crashed for report #%s: %s", report_id, error)
+    task.add_done_callback(finished)
+    return True
+
+
+async def run_verification_for_report(report_id: int) -> None:
+    """Generate -> execute -> debug loop for a stored report's patches. Never loses the analysis on failure."""
+    item = await asyncio.to_thread(get_report, report_id)
+    analysis = (item or {}).get("ai_analysis") or {}
+    patches = analysis.get("patches") or []
+    if not patches:
+        return
+    running = {"status": "running", "reason": "Applying the patch in a scratch git worktree and running the tests...",
+               "command": settings.patch_verify_command, "rounds": [], "ran_at": patch_verifier._now()}
+    await asyncio.to_thread(save_verification, report_id, running)
+    async with verify_lock:
+        try:
+            verification = await patch_verifier.run_verification(
+                report_id=report_id, title=item["title"], root_cause=analysis.get("root_cause", ""),
+                patches=patches, repair=repair_patches, cfg=settings,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Verification crashed for bug #%s", report_id)
+            verification = {**running, "status": "failed", "reason": "Unexpected error (see service logs)."}
+    block = patch_verifier.format_summary(verification)
+    await asyncio.to_thread(save_verification, report_id, verification, block, patch_verifier.merge_notes)
+    log.info("Patch verification for bug #%s: %s", report_id, verification.get("status"))
+
+
+def schedule_verification(report_id: int) -> bool:
+    existing = verify_tasks.get(report_id)
+    if existing and not existing.done():
+        return False
+    task = asyncio.create_task(run_verification_for_report(report_id))
+    verify_tasks[report_id] = task
+
+    def finished(done_task: asyncio.Task):
+        if verify_tasks.get(report_id) is done_task:
+            verify_tasks.pop(report_id, None)
+        if not done_task.cancelled() and done_task.exception():
+            log.error("Verification task crashed for report #%s: %s", report_id, done_task.exception())
     task.add_done_callback(finished)
     return True
 
@@ -500,6 +550,7 @@ def ai_status():
         "github_configured": bool(settings.github_token and settings.github_repository),
         "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
         "max_concurrent_analyses": 2,
+        "patch_verification": patch_verifier.readiness(settings),
     }
 
 
@@ -557,12 +608,33 @@ async def reanalyze_bug(report_id: int):
     return {"scheduled": True, "report": get_report(report_id)}
 
 
-@api.get("/api/bugs/{report_id}/patch", response_class=PlainTextResponse)
-def bug_patch(report_id: int):
-    """Combined unified diff of the AI's verified patches. Apply manually with `git apply` after review."""
+@api.post("/api/bugs/{report_id}/verify")
+async def verify_bug(report_id: int):
+    """Run (or re-run) the test loop on this report's patches: apply, run tests, let the AI fix failures, commit to a local branch."""
     item = get_report(report_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Bug report not found")
+    if not settings.patch_verify_enabled:
+        raise HTTPException(status_code=422, detail="Patch verification is disabled. Set PATCH_VERIFY_ENABLED=true in services/api/.env.")
+    ready = patch_verifier.readiness(settings)
+    if ready["problems"]:
+        raise HTTPException(status_code=422, detail=" ".join(ready["problems"]))
+    if not ((item.get("ai_analysis") or {}).get("patches")):
+        raise HTTPException(status_code=422, detail="This report has no verified patch to test. Run the AI analysis first.")
+    if not schedule_verification(report_id):
+        raise HTTPException(status_code=409, detail="Verification is already running for this report.")
+    return {"scheduled": True}
+
+
+@api.get("/api/bugs/{report_id}/patch", response_class=PlainTextResponse)
+def bug_patch(report_id: int):
+    """Unified diff of the AI's patches. When the test loop passed, this is the tested final diff. Apply with `git apply` after review."""
+    item = get_report(report_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report not found")
+    verification = (item.get("ai_analysis") or {}).get("verification") or {}
+    if verification.get("status") == "verified" and verification.get("diff"):
+        return verification["diff"]
     patches = (item.get("ai_analysis") or {}).get("patches") or []
     if not patches:
         raise HTTPException(status_code=404, detail="No verified patch is available for this report.")
@@ -669,6 +741,7 @@ async def spark_evaluate(notify: bool = False):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    reset_stale_verifications()
     spark_db.init_db()
     bot_task = asyncio.create_task(bot.start(settings.discord_bot_token))
     spark_task = asyncio.create_task(spark_service.schedule_loop(send_spark_embed))
@@ -681,7 +754,7 @@ async def lifespan(app: FastAPI):
         await bot_task
     except asyncio.CancelledError:
         pass
-    pending = list(ai_tasks.values())
+    pending = [*ai_tasks.values(), *verify_tasks.values()]
     for task in pending:
         task.cancel()
     if pending:
