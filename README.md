@@ -146,6 +146,7 @@ All backend settings live in `services/api/.env`. **Use placeholders below as a 
 | `LLM_API_KEY` | For AI | Key for your LLM endpoint |
 | `LLM_MODEL` | No | Default `auto` |
 | `LLM_TIMEOUT` | No | Seconds, default `45` |
+| `AI_AUTO_ANALYZE` | No | Default `true`: run AI diagnosis automatically when a bug report arrives, and on startup for reports still Pending/Analyzing/Failed. `false` = manual only (**Run AI Diagnosis** button) |
 | `GITHUB_REPOSITORY` | For source context | `owner/repository` |
 | `GITHUB_BRANCH` | No | Default `main` |
 | `GITHUB_TOKEN` | For source context | Fine-grained token, Contents: Read-only |

@@ -153,7 +153,10 @@ async def ingest_forum_post(message: discord.Message) -> None:
     report_id = await asyncio.to_thread(save_report, report)
     if report_id is not None:
         log.info("Captured Discord bug report #%s: %s (%s)", report_id, title, message.id)
-        schedule_ai_analysis(report_id, title, body, report["tags"])
+        if settings.ai_auto_analyze:
+            schedule_ai_analysis(report_id, title, body, report["tags"])
+        else:
+            await asyncio.to_thread(set_ai_state, report_id, "Not started", "")
     else:
         log.info("Ignored duplicate Discord message: %s", message.id)
 
@@ -252,6 +255,32 @@ async def send_fix_message(channel_id: int, message: dict) -> str:
     return str(sent.id)
 
 
+async def resume_ai_analyses() -> None:
+    """Auto-run AI diagnosis for stored reports that never finished.
+
+    Covers reports left Pending/Analyzing by a restart, ones that Failed earlier
+    (for example a wrong LLM key that has since been fixed) and old reports that
+    were never analyzed. Resolved reports and duplicates are skipped. Runs once
+    per backend start; the semaphore keeps at most 2 analyses running at a time.
+    """
+    if not settings.ai_auto_analyze:
+        return
+    if not settings.llm_api_key:
+        log.warning("AI auto-analysis skipped: LLM_API_KEY is not configured")
+        return
+    retry = {"Pending", "Analyzing", "Failed", "Not started"}
+    items = await asyncio.to_thread(list_reports, 500)
+    queued = 0
+    for item in sorted(items, key=lambda row: row["id"]):
+        if item.get("ai_status") not in retry:
+            continue
+        if item.get("status") == "Resolved" or item.get("duplicate_of") is not None:
+            continue
+        if schedule_ai_analysis(item["id"], item["title"], item.get("description") or "", item.get("tags") or []):
+            queued += 1
+    log.info("AI auto-analysis queued %s existing report(s)", queued)
+
+
 spark_backfilled = False
 bug_backfilled = False
 
@@ -265,6 +294,7 @@ async def on_ready():
     if not bug_backfilled:
         bug_backfilled = True
         await backfill_bug_reports()
+        await resume_ai_analyses()
     if not spark_backfilled:
         spark_backfilled = True
         await backfill_spark_suggestions()
@@ -388,6 +418,7 @@ def ai_status():
     return {
         "configured": bool(settings.llm_api_key),
         "model_configured": bool(settings.llm_model),
+        "auto_analyze": settings.ai_auto_analyze,
         "base_url": settings.llm_base_url,
         "model": settings.llm_model,
         "last_error": get_last_error(),
