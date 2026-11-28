@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import "../styles/bug-operations.css";
 import "../styles/bug-management.css";
+import AiAnalysisView, { type AiAnalysis } from "./AiAnalysisView";
+import "../styles/ai-analysis.css";
 
 type BugAttachment = {
   id?: string;
@@ -52,11 +54,7 @@ type BugReport = {
   ai_status?: string;
   ai_error?: string;
   ai_analyzed_at?: string | null;
-  ai_analysis?: {
-    category?: string;
-    severity?: string;
-    confidence?: number;
-  } | null;
+  ai_analysis?: AiAnalysis | null;
   attachments: BugAttachment[];
   tags: string[];
 };
@@ -693,14 +691,6 @@ export default function BugOperations({ view }: Props) {
                   {selected.ai_error || "AI diagnosis failed. Check the backend logs."}
                 </p>
               )}
-              {selected.ai_status === "Completed" && selected.ai_analysis && (
-                <p className="bugops-ai-summary">
-                  Category: {selected.ai_analysis.category || "—"} · Suggested
-                  severity: {selected.ai_analysis.severity || "—"} · Confidence:{" "}
-                  {selected.ai_analysis.confidence ?? "—"}%. Full diagnosis is in
-                  Internal Investigation Notes below.
-                </p>
-              )}
               <div className="bugops-ai-actions">
                 <button
                   type="button"
@@ -733,6 +723,7 @@ export default function BugOperations({ view }: Props) {
                 </button>
               </div>
               {aiTestResult && <p className="bugops-ai-test">{aiTestResult}</p>}
+              {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} />}
             </div>
 
             <div className="bugops-fix-panel">

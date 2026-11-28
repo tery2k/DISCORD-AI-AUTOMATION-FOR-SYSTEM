@@ -1,0 +1,66 @@
+/* Wider, larger-type bug report modal so long AI output is comfortable to read */
+.bugops-modal { width: min(900px, 100%); max-height: 92vh; padding: 26px 28px; }
+.bugops-modal-head h3 { font-size: 22px; line-height: 1.3; }
+.bugops-description { font-size: 14px; line-height: 1.7; max-width: 76ch; color: #d7dbea; }
+.bugops-detail-grid small { font-size: 10px; letter-spacing: .8px; }
+.bugops-detail-grid strong { font-size: 12.5px; }
+.bugops-management-panel textarea { min-height: 170px; font-size: 14px; line-height: 1.65; }
+.bugops-management-fields label > span, .bugops-notes-field > span { font-size: 13px; }
+
+.bugops-ai-panel { padding: 16px 18px; background: #1b2037; border-color: #424866; border-radius: 0; }
+.bugops-ai-panel .bugops-management-title strong { font-size: 15px; }
+.bugops-ai-error { font-size: 14px; line-height: 1.6; padding: 10px 12px; background: #ff5a5a14; border-left: 3px solid #ff8a8a; }
+.bugops-ai-test { font-size: 14px; line-height: 1.6; }
+
+/* Structured report */
+.ai-report { margin-top: 14px; color: #d7dbea; }
+.ai-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ai-summary > div { padding: 11px 12px; border: 1px solid #343852; background: #20243d; }
+.ai-summary small, .ai-component small { display: block; margin-bottom: 5px; color: #9ba1bf; font-size: 11px; }
+.ai-summary strong { font-size: 18px; color: #f1f2f8; }
+.ai-sev-low { color: #62d6a5 !important; }
+.ai-sev-medium { color: #e9b949 !important; }
+.ai-sev-high { color: #ff9f5a !important; }
+.ai-sev-critical { color: #ff6b6b !important; }
+.ai-meter { display: block; height: 5px; margin-top: 8px; background: #343852; }
+.ai-meter > span { display: block; height: 100%; background: #e9b949; }
+.ai-confidence-note { margin: 10px 0 4px; font-size: 13px; line-height: 1.6; color: #aab0cc; max-width: 76ch; }
+
+.ai-section { margin-top: 10px; border: 1px solid #343852; background: #20243d; }
+.ai-section > summary {
+  display: flex; align-items: center; gap: 8px; padding: 11px 14px; cursor: pointer;
+  font-size: 14px; font-weight: 700; color: #f1f2f8; list-style: none;
+}
+.ai-section > summary::-webkit-details-marker { display: none; }
+.ai-section > summary::before { content: "+"; width: 14px; color: #e9b949; font-weight: 800; }
+.ai-section[open] > summary::before { content: "\2212"; }
+.ai-section > summary:focus-visible, .ai-code button:focus-visible { outline: 2px solid #e9b949; outline-offset: 2px; }
+.ai-section > summary em {
+  margin-left: auto; min-width: 22px; padding: 1px 7px; text-align: center;
+  font-style: normal; font-size: 12px; background: #343852; color: #c5c9d9;
+}
+.ai-section-body { padding: 2px 16px 16px 36px; }
+.ai-text { margin: 0; font-size: 14px; line-height: 1.75; max-width: 76ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-component { margin: 14px 0 0; font-size: 14px; line-height: 1.6; }
+.ai-list { margin: 0; padding-left: 20px; max-width: 76ch; }
+.ai-list li { margin: 0 0 9px; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.ai-muted { margin: 0; font-size: 13px; line-height: 1.6; color: #9ba1bf; max-width: 76ch; }
+
+.ai-code { position: relative; }
+.ai-code pre {
+  margin: 0; padding: 14px; overflow: auto; max-height: 340px;
+  background: #11142a; border: 1px solid #343852;
+  font: 12.5px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; color: #e7e8f0; tab-size: 2;
+}
+.ai-code button {
+  position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 9px; font-size: 12px; cursor: pointer; color: #e7e8f0; background: #292d4b; border: 1px solid #424866;
+}
+.ai-files { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai-files code { padding: 4px 8px; font: 12px ui-monospace, Consolas, monospace; background: #11142a; border: 1px solid #343852; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .bugops-modal { padding: 18px 16px; }
+  .ai-summary { grid-template-columns: 1fr; }
+  .ai-section-body { padding-left: 16px; }
+}
