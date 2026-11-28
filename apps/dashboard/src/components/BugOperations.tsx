@@ -16,6 +16,7 @@ import {
   Save,
   Link2,
   Send,
+  Sparkles,
 } from "lucide-react";
 import "../styles/bug-operations.css";
 import "../styles/bug-management.css";
@@ -48,6 +49,14 @@ type BugReport = {
   fixed_at?: string | null;
   fix_note?: string;
   fix_notified_at?: string | null;
+  ai_status?: string;
+  ai_error?: string;
+  ai_analyzed_at?: string | null;
+  ai_analysis?: {
+    category?: string;
+    severity?: string;
+    confidence?: number;
+  } | null;
   attachments: BugAttachment[];
   tags: string[];
 };
@@ -118,6 +127,8 @@ export default function BugOperations({ view }: Props) {
   const [fixNote, setFixNote] = useState("");
   const [fixing, setFixing] = useState(false);
   const [fixError, setFixError] = useState("");
+  const [aiStarting, setAiStarting] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState("");
 
   const loadReports = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
@@ -236,6 +247,76 @@ export default function BugOperations({ view }: Props) {
       setSaving(false);
     }
   };
+
+  const runDiagnosis = async () => {
+    if (!selected) return;
+    setAiStarting(true);
+    setActionError("");
+    setAiTestResult("");
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/bugs/${selected.id}/reanalyze`,
+        { method: "POST", headers: apiHeaders() },
+      );
+      if (!response.ok) throw new Error(await responseError(response));
+      const data = (await response.json()) as { report: BugReport };
+      updateSelected(data.report);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not start AI diagnosis.",
+      );
+    } finally {
+      setAiStarting(false);
+    }
+  };
+
+  const testAiConnection = async () => {
+    setAiTestResult("Testing LLM connection...");
+    try {
+      const response = await fetch(`${API_BASE}/api/ai/test`, {
+        method: "POST",
+        headers: apiHeaders(),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const data = (await response.json()) as { ok: boolean; error?: string };
+      setAiTestResult(
+        data.ok
+          ? "LLM connection OK. Click Run AI Diagnosis."
+          : data.error || "LLM connection failed.",
+      );
+    } catch (err) {
+      setAiTestResult(
+        err instanceof Error ? err.message : "Could not reach the Bug API.",
+      );
+    }
+  };
+
+  // While the backend is working on a diagnosis, poll that one report until it finishes.
+  useEffect(() => {
+    const id = selected?.id;
+    const status = selected?.ai_status;
+    if (!id || (status !== "Pending" && status !== "Analyzing")) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/bugs/${id}`, {
+          headers: apiHeaders(),
+        });
+        if (!response.ok) return;
+        const fresh = (await response.json()) as BugReport;
+        if (fresh.ai_status === "Pending" || fresh.ai_status === "Analyzing")
+          return;
+        setSelected((current) => (current?.id === id ? fresh : current));
+        setReports((current) =>
+          current.map((item) => (item.id === id ? fresh : item)),
+        );
+        if (fresh.ai_status === "Completed")
+          setEditNotes(fresh.investigation_notes || "");
+      } catch {
+        /* keep polling */
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [selected?.id, selected?.ai_status]);
 
   const linkDuplicate = async () => {
     if (!selected || !duplicateTarget) return;
@@ -594,6 +675,64 @@ export default function BugOperations({ view }: Props) {
                 <small>MESSAGE ID</small>
                 <strong>{selected.discord_message_id}</strong>
               </div>
+            </div>
+
+            <div className="bugops-ai-panel">
+              <div className="bugops-management-title">
+                <strong>
+                  <Sparkles size={15} /> AI Diagnosis
+                </strong>
+                <span
+                  className={`bugops-ai-badge bugops-ai-${(selected.ai_status || "Not started").toLowerCase().replace(/\s+/g, "-")}`}
+                >
+                  {selected.ai_status || "Not started"}
+                </span>
+              </div>
+              {selected.ai_status === "Failed" && (
+                <p className="bugops-ai-error">
+                  {selected.ai_error || "AI diagnosis failed. Check the backend logs."}
+                </p>
+              )}
+              {selected.ai_status === "Completed" && selected.ai_analysis && (
+                <p className="bugops-ai-summary">
+                  Category: {selected.ai_analysis.category || "—"} · Suggested
+                  severity: {selected.ai_analysis.severity || "—"} · Confidence:{" "}
+                  {selected.ai_analysis.confidence ?? "—"}%. Full diagnosis is in
+                  Internal Investigation Notes below.
+                </p>
+              )}
+              <div className="bugops-ai-actions">
+                <button
+                  type="button"
+                  className="bugops-save-button"
+                  onClick={() => void runDiagnosis()}
+                  disabled={
+                    aiStarting ||
+                    selected.ai_status === "Pending" ||
+                    selected.ai_status === "Analyzing"
+                  }
+                >
+                  {aiStarting ||
+                  selected.ai_status === "Pending" ||
+                  selected.ai_status === "Analyzing" ? (
+                    <LoaderCircle size={15} className="bugops-spin" />
+                  ) : (
+                    <Sparkles size={15} />
+                  )}{" "}
+                  {selected.ai_status === "Completed" ||
+                  selected.ai_status === "Failed"
+                    ? "Run AI Diagnosis again"
+                    : "Run AI Diagnosis"}
+                </button>
+                <button
+                  type="button"
+                  className="bugops-save-button"
+                  onClick={() => void testAiConnection()}
+                >
+                  <Server size={15} /> Test LLM connection
+                </button>
+              </div>
+              {aiTestResult && <p className="bugops-ai-test">{aiTestResult}</p>}
             </div>
 
             <div className="bugops-fix-panel">

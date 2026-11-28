@@ -5,7 +5,10 @@ import logging
 import re
 from typing import Any
 
-from openai import AsyncOpenAI, BadRequestError
+from openai import (
+    APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI,
+    AuthenticationError, BadRequestError, NotFoundError, RateLimitError,
+)
 from config import settings
 
 log = logging.getLogger("pixel-bug-agent.ai")
@@ -25,6 +28,41 @@ def _set_error(message: str) -> None:
     if settings.llm_api_key:
         message = message.replace(settings.llm_api_key, "[REDACTED]")
     _last_error = message[:300]
+
+
+def describe_error(exc: BaseException) -> str:
+    """Turn an LLM/provider exception into an actionable, key-free message."""
+    base = settings.llm_base_url
+    if isinstance(exc, APITimeoutError):
+        return f"LLM request timed out after {settings.llm_timeout:g}s at {base}. Raise LLM_TIMEOUT or check the router."
+    if isinstance(exc, APIConnectionError):
+        return f"Cannot reach the LLM endpoint at {base}. Is your router running, and does LLM_BASE_URL in services/api/.env match it (ends with /v1)?"
+    if isinstance(exc, AuthenticationError):
+        return "LLM endpoint rejected LLM_API_KEY (HTTP 401/403). Check the key in services/api/.env."
+    if isinstance(exc, NotFoundError):
+        return f"LLM endpoint returned 404 for model '{settings.llm_model}' or the path. Check LLM_BASE_URL ends with /v1 and LLM_MODEL exists on the router."
+    if isinstance(exc, RateLimitError):
+        return "LLM provider rate limit / quota reached (HTTP 429). Wait a bit, then Run again."
+    if isinstance(exc, APIStatusError):
+        return f"LLM endpoint error HTTP {exc.status_code}: {str(exc)[:200]}"
+    if isinstance(exc, json.JSONDecodeError):
+        return "LLM replied, but not with valid JSON. Try another LLM_MODEL, then Run again."
+    return f"{type(exc).__name__}: {exc}"
+
+
+async def check_connection() -> dict[str, Any]:
+    """Live, cheap ping of the configured LLM endpoint (used by /api/ai/test)."""
+    client = _get_client()
+    if client is None:
+        return {"ok": False, "error": "LLM_API_KEY is not configured (missing or still a placeholder) in services/api/.env."}
+    try:
+        response = await client.chat.completions.create(
+            model=settings.llm_model, messages=[{"role": "user", "content": "Reply with: ok"}], max_tokens=5,
+        )
+        reply = (response.choices[0].message.content or "").strip() if response.choices else ""
+        return {"ok": True, "base_url": settings.llm_base_url, "model": settings.llm_model, "reply": reply[:60]}
+    except Exception as exc:
+        return {"ok": False, "base_url": settings.llm_base_url, "model": settings.llm_model, "error": describe_error(exc)}
 
 CATEGORIES = {"UI", "Backend", "Database", "API", "Security", "Performance", "Other"}
 SEVERITIES = {"Low", "Medium", "High", "Critical"}
@@ -169,16 +207,19 @@ No markdown fences, no extra prose. If uncertain, say so.
             response = await client.chat.completions.create(
                 model=settings.llm_model, messages=messages, temperature=0.1, max_tokens=2500,
             )
-        except BadRequestError as exc:
-            # Newer / reasoning models reject temperature and max_tokens: retry with the newer parameter.
-            if not any(word in str(exc) for word in ("max_tokens", "max_completion_tokens", "temperature")):
-                raise
-            response = await client.chat.completions.create(
-                model=settings.llm_model, messages=messages, max_completion_tokens=2500,
-            )
+        except BadRequestError:
+            # Some routers/reasoning models reject temperature or max_tokens: retry with the minimal/newer form.
+            try:
+                response = await client.chat.completions.create(
+                    model=settings.llm_model, messages=messages, max_completion_tokens=2500,
+                )
+            except BadRequestError:
+                response = await client.chat.completions.create(model=settings.llm_model, messages=messages)
         if not response.choices:
             raise ValueError("AI provider returned no completion choices")
         content = response.choices[0].message.content or ""
+        if not content.strip():
+            raise ValueError("AI provider returned an empty message (reasoning-only model?). Try a different LLM_MODEL.")
         raw = _extract_json(content)
         category = raw.get("category")
         severity = raw.get("severity")
@@ -206,7 +247,7 @@ No markdown fences, no extra prose. If uncertain, say so.
         }
     except Exception as exc:
         log.exception("AI diagnosis failed; report remains stored")
-        _set_error(f"{type(exc).__name__}: {exc}")
+        _set_error(describe_error(exc))
         return None
 
 

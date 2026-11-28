@@ -31,7 +31,7 @@ class Settings:
     api_host: str = os.getenv("API_HOST", "127.0.0.1").strip()
     api_port: int = int(os.getenv("API_PORT", "8765"))
     api_token: str = _secret("BUG_API_TOKEN")
-    llm_base_url: str = os.getenv("LLM_BASE_URL", "http://localhost:3001/v1").strip()
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "http://127.0.0.1:31415/v1").strip()
     llm_api_key: str = _secret("LLM_API_KEY")
     llm_model: str = os.getenv("LLM_MODEL", "auto").strip() or "auto"
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "45"))

@@ -240,5 +240,5 @@ ai-office/
 | Bot connects but ignores posts | Enable **Message Content Intent**; check the channel IDs and that the bot can see those channels |
 | `BUG_API_TOKEN is required…` | `API_HOST` isn't loopback. Set it back to `127.0.0.1` or set a token |
 | Dashboard shows no data / CORS error | Backend isn't running, `VITE_BUG_API_URL` is wrong, or your dashboard origin isn't in `ALLOWED_ORIGINS`. Restart Vite after editing `.env.local` |
-| AI status stays **Failed** | `LLM_API_KEY` is missing or the LLM endpoint at `LLM_BASE_URL` isn't running. Check the service logs, then use **Run again** |
+| AI status stays **Failed** | Open the report in the dashboard: the red message under **AI Diagnosis** says the exact reason (key missing, endpoint unreachable, bad model...). Click **Test LLM connection**, fix `services/api/.env`, restart `py bot.py`, then **Run AI Diagnosis again**. You can also open `http://127.0.0.1:8765/api/ai/status` |
 | Port 8765 already in use | Change `API_PORT` and update `VITE_BUG_API_URL` to match |

@@ -18,7 +18,7 @@ from database import (
     init_db, save_report, list_reports, get_report, update_report,
     link_duplicate, set_ai_state, save_ai_result, connect as bug_db_connect,
 )
-from ai_engine import analyze_bug, close_ai_client, get_last_error
+from ai_engine import analyze_bug, check_connection, close_ai_client, get_last_error
 import github_reader
 import spark_db
 import spark_engine
@@ -388,10 +388,19 @@ def ai_status():
     return {
         "configured": bool(settings.llm_api_key),
         "model_configured": bool(settings.llm_model),
+        "base_url": settings.llm_base_url,
+        "model": settings.llm_model,
+        "last_error": get_last_error(),
         "github_configured": bool(settings.github_token and settings.github_repository),
         "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
         "max_concurrent_analyses": 2,
     }
+
+
+@api.post("/api/ai/test")
+async def ai_test():
+    """Live check of the LLM endpoint so a wrong URL/key/model shows up immediately."""
+    return await check_connection()
 
 
 @api.get("/api/repository/files")
