@@ -180,3 +180,71 @@ class AnalyzeBugEndToEndTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepoMatchTests(unittest.TestCase):
+    def test_search_terms_prefer_quoted_text_and_identifiers(self):
+        terms = ai_engine.search_terms_for_report(
+            "Login fails", 'Shows "Invalid credentials" after login() in auth.py, even if user_password is right', ["web"],
+        )
+        self.assertEqual(terms[0], "Invalid credentials")
+        self.assertIn("auth.py", terms)
+        self.assertIn("user_password", terms)
+        self.assertNotIn("error", terms)
+
+    def test_keyword_hits_come_only_from_files_read(self):
+        hits = ai_engine._keyword_hits(["password"], SHOWN)
+        self.assertEqual([(h["path"], h["line"]) for h in hits], [("app/auth.py", 1), ("app/auth.py", 2)])
+        self.assertEqual(ai_engine._keyword_hits(["nonexistent_thing"], SHOWN), [])
+
+    def test_verified_match_keeps_status_and_line_number(self):
+        raw = {"status": "confirmed_in_code", "summary": "Plain-text password compare.",
+               "matches": [{"path": "app/auth.py", "snippet": "if user.password == password:", "why": "no hashing"}]}
+        result = ai_engine._build_repo_match(raw, SHOWN, [], ["password"])
+        self.assertEqual(result["status"], "confirmed_in_code")
+        self.assertEqual(result["matches"][0]["line"], 2)
+        self.assertEqual(result["files_checked"], ["app/auth.py"])
+
+    def test_invented_snippet_or_file_is_dropped_and_status_downgraded(self):
+        raw = {"status": "confirmed_in_code", "summary": "Found it.",
+               "matches": [{"path": "app/auth.py", "snippet": "this line does not exist anywhere"},
+                           {"path": "app/other.py", "snippet": "if user.password == password:"}]}
+        hits = ai_engine._keyword_hits(["password"], SHOWN)
+        result = ai_engine._build_repo_match(raw, SHOWN, hits, ["password"])
+        self.assertEqual(result["matches"], [])
+        self.assertEqual(result["status"], "related_code_only")
+        self.assertIn("downgraded", result["summary"])
+        self.assertEqual(ai_engine._build_repo_match(raw, SHOWN, [], [])["status"], "no_match")
+
+    def test_no_files_means_not_checked(self):
+        result = ai_engine._build_repo_match({"status": "confirmed_in_code"}, [], [], [])
+        self.assertEqual(result["status"], "not_checked")
+        self.assertEqual(result["matches"], [])
+
+    def test_garbage_input_never_raises(self):
+        for value in (None, "x", 5, [], {"status": 3, "matches": "nope"}, {"matches": [None, 4, {"path": 1}]}):
+            result = ai_engine._build_repo_match(value, SHOWN, [], ["password"])
+            self.assertIn(result["status"], ai_engine.REPO_MATCH_STATUSES)
+
+
+class AnalyzeBugRepoMatchTests(unittest.TestCase):
+    def test_result_contains_verified_repo_match(self):
+        import asyncio
+        from unittest import mock
+
+        fake = {
+            "category": "Backend", "severity": "High", "root_cause": "Hypothesis: plain compare",
+            "repo_match": {"status": "likely_in_code", "summary": "login compares passwords directly.",
+                           "matches": [{"path": "app/auth.py", "snippet": "return False", "why": "fallthrough"}]},
+        }
+
+        async def fake_chat(client, messages, max_tokens):
+            self.assertIn("Local keyword search", messages[1]["content"])
+            return fake
+
+        with mock.patch.object(ai_engine, "_get_client", return_value=object()), \
+                mock.patch.object(ai_engine, "_chat_json", fake_chat):
+            result = asyncio.run(ai_engine.analyze_bug("Login broken", "password check fails", [], SHOWN))
+        self.assertEqual(result["repo_match"]["status"], "likely_in_code")
+        self.assertEqual(result["repo_match"]["matches"][0]["line"], 4)
+        self.assertTrue(result["repo_match"]["keyword_hits"])

@@ -44,10 +44,7 @@ def _redact_secret_like_content(content: str) -> str:
     return content
 
 
-def _request(path: str):
-    if not settings.github_repository or not settings.github_token:
-        raise RuntimeError("GitHub access is not configured; set GITHUB_TOKEN in .env")
-    url = "https://api.github.com/repos/" + settings.github_repository + "/" + path
+def _http_get_json(url: str):
     request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -65,6 +62,37 @@ def _request(path: str):
         if exc.code == 403:
             raise RuntimeError("GitHub denied access; check token Contents: Read-only permission and rate limits") from exc
         raise RuntimeError(f"GitHub API returned HTTP {exc.code}") from exc
+
+
+def _request(path: str):
+    if not settings.github_repository or not settings.github_token:
+        raise RuntimeError("GitHub access is not configured; set GITHUB_TOKEN in .env")
+    return _http_get_json("https://api.github.com/repos/" + settings.github_repository + "/" + path)
+
+
+def search_code_paths(terms: list[str], limit: int = 6) -> list[str]:
+    """Best-effort GitHub code search: paths of repo files whose CONTENT contains the report's terms.
+
+    Complements the path-name based picker (a bug about "Invalid credentials" is rarely visible in a file name).
+    Read-only, at most 3 queries, and it never raises: GitHub's search API is rate limited and may lag behind pushes.
+    """
+    if not (settings.github_repository and settings.github_token):
+        return []
+    found: list[str] = []
+    for term in [t for t in terms if t and len(t) >= 4][:3]:
+        phrase = '"' + term.replace('"', " ") + '"' if " " in term else term
+        query = urllib.parse.quote(f"{phrase} repo:{settings.github_repository}", safe="")
+        try:
+            data = _http_get_json("https://api.github.com/search/code?per_page=5&q=" + query)
+        except Exception:
+            continue
+        for item in data.get("items", []) if isinstance(data, dict) else []:
+            path = str(item.get("path", ""))
+            if path and path not in found and _is_safe_path(path):
+                found.append(path)
+        if len(found) >= limit:
+            break
+    return found[:limit]
 
 
 _tree_cache: dict = {"at": 0.0, "key": "", "items": []}

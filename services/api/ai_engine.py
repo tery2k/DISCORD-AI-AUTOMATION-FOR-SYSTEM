@@ -76,6 +76,15 @@ MAX_PATCHES = 4
 MAX_PATCH_SNIPPET_CHARS = 6000
 PRIORITIES = {"P1", "P2", "P3"}
 TODO_KINDS = {"investigate", "fix", "test", "verify", "communicate"}
+REPO_MATCH_STATUSES = {"confirmed_in_code", "likely_in_code", "related_code_only", "no_match", "not_checked"}
+MAX_REPO_MATCHES = 5
+MAX_KEYWORD_HITS = 10
+_TERM_STOPWORDS = {
+    "this", "that", "with", "from", "when", "where", "what", "does", "doesn", "doesnt", "not", "the", "and", "for", "are",
+    "was", "were", "have", "has", "into", "button", "click", "user", "users", "error", "issue", "bug", "please", "test",
+    "after", "before", "then", "than", "they", "them", "will", "would", "should", "could", "cant", "cannot", "just",
+    "like", "some", "still", "nothing", "happens", "happen", "working", "works", "work", "page", "problem", "title",
+}
 
 
 def _get_client() -> AsyncOpenAI | None:
@@ -205,6 +214,115 @@ def _source_context(source_files: list[dict[str, str]]) -> tuple[str, list[str],
         shown.append({"path": path, "content": content})
         total += len(content)
     return ("\n\n".join(chunks) or "No repository files were retrieved."), paths, shown
+
+
+def search_terms_for_report(title: str, description: str, tags: list[str] | None = None, limit: int = 12) -> list[str]:
+    """Distinctive terms from a report, best first: quoted text, identifiers/files, then plain keywords."""
+    text = " ".join([str(title or ""), str(description or ""), *[str(t) for t in (tags or [])]])
+    ordered: list[str] = []
+
+    def add(term: str) -> None:
+        term = term.strip().strip(".,:;!?()[]{}")
+        if len(term) >= 3 and term.lower() not in _TERM_STOPWORDS and term.lower() not in {t.lower() for t in ordered}:
+            ordered.append(term)
+
+    for quoted in re.findall(r"[`\"']([^`\"'\n]{4,80})[`\"']", text):
+        add(quoted)
+    for ident in re.findall(r"\b[\w./-]+\.(?:py|js|jsx|ts|tsx|html|css|sql|md)\b", text):
+        add(ident)
+    for ident in re.findall(r"\b[A-Za-z_][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b|\b[a-z]+(?:[A-Z][a-z0-9]+)+\b", text):
+        add(ident)
+    words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9]{3,}", text)]
+    counts: dict[str, int] = {}
+    for word in words:
+        if word not in _TERM_STOPWORDS:
+            counts[word] = counts.get(word, 0) + 1
+    for word, _ in sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]), kv[0])):
+        add(word)
+    return ordered[:limit]
+
+
+def _keyword_hits(terms: list[str], files: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Deterministic grep of the report's terms over the files we really read (no AI involved)."""
+    scored: list[tuple[int, str, int, str]] = []
+    lowered = [t.lower() for t in terms if t]
+    for item in files or []:
+        path = str(item.get("path", ""))
+        for number, line in enumerate(_norm_newlines(str(item.get("content", ""))).split("\n"), 1):
+            low = line.lower()
+            matched = [t for t in lowered if t in low]
+            if matched and line.strip():
+                scored.append((len(matched), path, number, line.strip()[:200]))
+    scored.sort(key=lambda e: (-e[0], e[1], e[2]))
+    per_file: dict[str, int] = {}
+    hits: list[dict[str, Any]] = []
+    for score, path, number, text in scored:
+        if per_file.get(path, 0) >= 3:
+            continue
+        per_file[path] = per_file.get(path, 0) + 1
+        hits.append({"path": path, "line": number, "text": text, "terms_matched": score})
+        if len(hits) >= MAX_KEYWORD_HITS:
+            break
+    return hits
+
+
+def _locate_snippet(snippet: str, content: str) -> int | None:
+    """Line number where `snippet` really occurs in `content` (whitespace-insensitive), else None."""
+    collapse = lambda t: re.sub(r"\s+", " ", t).strip()  # noqa: E731
+    wanted = collapse(snippet)
+    if len(wanted) < 6 or wanted not in collapse(content):
+        return None
+    first = next((ln.strip() for ln in _norm_newlines(snippet).split("\n") if ln.strip()), "")
+    for number, line in enumerate(_norm_newlines(content).split("\n"), 1):
+        if first and first in line:
+            return number
+    return 1
+
+
+def _build_repo_match(value: Any, shown_files: list[dict[str, str]], hits: list[dict[str, Any]], terms: list[str]) -> dict[str, Any]:
+    """Turn the model's claim about "does this problem exist in our repo?" into a verified result.
+
+    Every quoted snippet is checked against the files we actually read. A claim of "confirmed"/"likely"
+    without a single verifiable snippet is downgraded, so the dashboard never shows an invented match.
+    """
+    files = {str(f.get("path", "")): _norm_newlines(str(f.get("content", ""))) for f in shown_files or []}
+    base = {"matches": [], "keyword_hits": hits, "searched_terms": terms[:12], "files_checked": list(files)}
+    if not files:
+        return {**base, "status": "not_checked",
+                "summary": "No repository files were read, so the report could not be compared with your code. "
+                           "Set GITHUB_REPOSITORY and GITHUB_TOKEN."}
+    raw = value if isinstance(value, dict) else {}
+    status = str(raw.get("status", "")).strip().lower()
+    matches: list[dict[str, Any]] = []
+    for item in (raw.get("matches") if isinstance(raw.get("matches"), list) else [])[:MAX_REPO_MATCHES * 2]:
+        if len(matches) >= MAX_REPO_MATCHES:
+            break
+        if not isinstance(item, dict):
+            continue
+        path, snippet = str(item.get("path", "")).strip(), item.get("snippet")
+        if path not in files or not isinstance(snippet, str):
+            continue
+        line = _locate_snippet(snippet, files[path])
+        if line is None:
+            continue
+        matches.append({"path": path, "line": line, "snippet": snippet.strip()[:600],
+                        "why": _clean_text(item.get("why"), "", 500)})
+    summary = _clean_text(raw.get("summary"), "", 1200)
+    if status not in REPO_MATCH_STATUSES or status == "not_checked":
+        status = "related_code_only" if matches or hits else "no_match"
+    if status in {"confirmed_in_code", "likely_in_code"} and not matches:
+        status = "related_code_only" if hits else "no_match"
+        summary = (summary + " " if summary else "") + "(The AI claimed a match but no quoted code could be verified in the files read, so it was downgraded.)"
+    elif status == "no_match" and matches:
+        status = "related_code_only"
+    if not summary:
+        summary = {
+            "confirmed_in_code": "The reported behavior is visible in the repository code.",
+            "likely_in_code": "The repository code likely contains the reported problem.",
+            "related_code_only": "Related code was found, but it does not clearly show the reported problem.",
+            "no_match": f"No matching code was found in the {len(files)} file(s) read. This does not prove the bug is absent elsewhere.",
+        }[status]
+    return {**base, "status": status, "summary": summary, "matches": matches}
 
 
 def _clean_todos(value: Any) -> list[dict[str, str]]:
@@ -375,6 +493,9 @@ async def analyze_bug(title: str, description: str, tags: list[str], source_file
         "tags": [str(tag)[:100] for tag in (tags or [])[:20]],
     }
     source_context, source_paths, shown_files = _source_context(source_files or [])
+    search_terms = search_terms_for_report(report["title"], report["description"], report["tags"])
+    keyword_hits = _keyword_hits(search_terms, shown_files)
+    hit_text = "\n".join(f"{h['path']}:{h['line']}: {h['text']}" for h in keyword_hits)
     system_prompt = """
 You are Pixel Bug Agent, a senior software engineer doing bug triage. You produce (1) a prioritized TO-DO LIST a developer can work through, and (2) concrete CODE PATCHES when the supplied repository files make that possible. Your output is a proposal for a human to review; nothing is applied automatically.
 
@@ -400,6 +521,14 @@ PATCHES (patches):
 - Keep each patch minimal (usually under 40 lines). Do not rewrite whole files. Do not touch unrelated code. At most 4 patches.
 - If you are not sure the patch is correct, still include it only if it is a reasonable fix attempt, and say so in its explanation. Never present a patch as tested.
 
+REPO MATCH (repo_match):
+- Decide whether the problem described in the report ALREADY EXISTS in the supplied repository files (i.e. the code actually implements the reported behavior, or lacks the handling the reporter expects).
+- repo_match is an object: status, summary, matches.
+- status is one of: confirmed_in_code (the code visibly causes or implements the reported behavior), likely_in_code (strong but indirect evidence), related_code_only (the feature exists but the files do not show the problem), no_match (nothing in the supplied files relates to the report).
+- summary: 1-3 sentences saying what you found and what you could NOT check (you only see the files supplied; absence in them does not prove absence in the repository).
+- matches: up to 5 items {path, snippet, why}. snippet is an EXACT contiguous excerpt (1-8 lines, under 400 characters) copied character-for-character from that file; path must be one of the supplied files. Return an empty array when status is no_match.
+- Never claim confirmed_in_code or likely_in_code without at least one exact snippet. A "Local keyword search" block may be supplied: it is computed by a script and is only a hint, not proof.
+
 Return exactly one JSON object with:
 category (UI|Backend|Database|API|Security|Performance|Other),
 severity (Low|Medium|High|Critical),
@@ -413,7 +542,8 @@ code_example (string; optional short illustrative snippet, or empty),
 confidence (integer 0-100),
 confidence_explanation (string),
 evidence (array of strings; only observed facts),
-missing_information (array of strings).
+missing_information (array of strings),
+repo_match (object as described).
 No markdown fences, no extra prose. If uncertain, say so.
 """.strip()
 
@@ -427,6 +557,8 @@ No markdown fences, no extra prose. If uncertain, say so.
                     + json.dumps(report, ensure_ascii=False)
                     + "\n\nRead-only untrusted repository context:\n"
                     + source_context
+                    + "\n\nLocal keyword search over the files above (computed by a script, only a hint):\n"
+                    + (hit_text or "No keyword hits.")
                 ),
             },
         ]
@@ -465,6 +597,7 @@ No markdown fences, no extra prose. If uncertain, say so.
             "confidence_explanation": _clean_text(raw.get("confidence_explanation"), "Preliminary assessment only."),
             "evidence": _clean_list(raw.get("evidence"), ["No concrete evidence was extracted from the report."]),
             "missing_information": _clean_list(raw.get("missing_information"), ["Reproduction steps", "Expected behavior", "Actual behavior", "Relevant logs or source context"]),
+            "repo_match": _build_repo_match(raw.get("repo_match"), shown_files, keyword_hits, search_terms),
             "repository_files_inspected": source_paths,
             "repository_context_available": bool(source_paths),
         }

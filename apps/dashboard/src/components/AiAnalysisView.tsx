@@ -20,7 +20,17 @@ export type AiPatch = {
   verified_against_repo?: boolean;
 };
 
+export type AiRepoMatch = {
+  status?: "confirmed_in_code" | "likely_in_code" | "related_code_only" | "no_match" | "not_checked" | string;
+  summary?: string;
+  matches?: { path: string; line?: number; snippet?: string; why?: string }[];
+  keyword_hits?: { path: string; line: number; text: string }[];
+  searched_terms?: string[];
+  files_checked?: string[];
+};
+
 export type AiAnalysis = {
+  repo_match?: AiRepoMatch;
   todo_list?: AiTodo[];
   patches?: AiPatch[];
   category?: string;
@@ -36,6 +46,14 @@ export type AiAnalysis = {
   missing_information?: string[];
   repository_files_inspected?: string[];
   repository_context_available?: boolean;
+};
+
+const MATCH_LABELS: Record<string, string> = {
+  confirmed_in_code: "Found in your code",
+  likely_in_code: "Likely in your code",
+  related_code_only: "Related code only",
+  no_match: "No match found",
+  not_checked: "Not checked",
 };
 
 // The model sometimes answers "No applicable code example - ..." in prose instead of code.
@@ -230,6 +248,54 @@ export default function AiAnalysisView({ analysis, reportId }: { analysis: AiAna
       </div>
       {analysis.confidence_explanation && (
         <p className="ai-confidence-note">{analysis.confidence_explanation}</p>
+      )}
+
+      {analysis.repo_match && (
+        <Section
+          title="Does this problem exist in the repo?"
+          count={analysis.repo_match.matches?.length ?? 0}
+          open
+        >
+          <p className="ai-text">
+            <span className={`ai-match ai-match-${analysis.repo_match.status || "not_checked"}`}>
+              {MATCH_LABELS[analysis.repo_match.status || "not_checked"] || analysis.repo_match.status}
+            </span>{" "}
+            {analysis.repo_match.summary}
+          </p>
+          {(analysis.repo_match.matches || []).map((match, index) => (
+            <div className="ai-code" key={`${match.path}-${index}`}>
+              <div className="ai-code-bar">
+                <span>
+                  {match.path}
+                  {match.line ? `:${match.line}` : ""}
+                </span>
+              </div>
+              <pre>
+                <code>{match.snippet}</code>
+              </pre>
+              {match.why && <p className="ai-muted">{match.why}</p>}
+            </div>
+          ))}
+          {(analysis.repo_match.matches || []).length === 0 && (analysis.repo_match.keyword_hits || []).length > 0 && (
+            <>
+              <p className="ai-muted">Keyword hits (script search, not AI):</p>
+              <ul className="ai-list">
+                {(analysis.repo_match.keyword_hits || []).slice(0, 5).map((hit, index) => (
+                  <li key={`${hit.path}-${hit.line}-${index}`}>
+                    <code>
+                      {hit.path}:{hit.line}
+                    </code>{" "}
+                    {hit.text}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="ai-muted">
+            Only the {analysis.repo_match.files_checked?.length ?? 0} file(s) read were compared. “No match” does not prove the
+            bug is absent elsewhere in the repository.
+          </p>
+        </Section>
       )}
 
       <Section title="Likely cause" open>

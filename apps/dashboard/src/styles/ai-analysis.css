@@ -108,3 +108,10 @@
   .ai-summary { grid-template-columns: 1fr; }
   .ai-section-body { padding-left: 16px; }
 }
+
+.ai-match { display: inline-block; padding: 2px 8px; margin-right: 6px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
+.ai-match-confirmed_in_code { color: #ff9f5a; }
+.ai-match-likely_in_code { color: #e9b949; }
+.ai-match-related_code_only { color: #8fb4ff; }
+.ai-match-no_match { color: #62d6a5; }
+.ai-match-not_checked { color: #9ba1bf; }

@@ -19,7 +19,9 @@ from database import (
     init_db, save_report, list_reports, get_report, update_report,
     link_duplicate, set_ai_state, save_ai_result, connect as bug_db_connect,
 )
-from ai_engine import analyze_bug, check_connection, close_ai_client, get_last_error, select_relevant_files
+from ai_engine import (
+    analyze_bug, check_connection, close_ai_client, get_last_error, search_terms_for_report, select_relevant_files,
+)
 import github_reader
 import spark_db
 import spark_engine
@@ -50,6 +52,16 @@ async def gather_source_files(report_id: int, title: str, body: str, tags: list[
     try:
         paths = await asyncio.to_thread(github_reader.list_source_paths)
         picked = await select_relevant_files(title, body, tags, paths)
+        # Also search file CONTENTS on GitHub (error messages, identifiers) so the "does this problem already
+        # exist in our repo?" check is not limited to files whose names look related.
+        content_hits = await asyncio.to_thread(
+            github_reader.search_code_paths, search_terms_for_report(title, body, tags),
+        )
+        merged: list[str] = []
+        for path in [*picked[:5], *content_hits, *picked[5:]]:
+            if path not in merged:
+                merged.append(path)
+        picked = merged[:github_reader.MAX_CONTEXT_FILES]
         files = await asyncio.to_thread(github_reader.read_files, picked) if picked else []
         if not files:
             files = await asyncio.to_thread(github_reader.get_relevant_repository_context, title, body, tags)
@@ -74,11 +86,21 @@ def format_ai_notes(result: dict) -> str:
     ) or "None"
     patches = result.get("patches", [])
     patch_text = "\n\n".join(f"{p['explanation']}\n{p['diff']}" for p in patches) or "None (no verified patch could be built from the files read)."
+    repo_match = result.get("repo_match") or {}
+    match_lines = "\n".join(
+        f"- {m['path']}:{m['line']}  {m['snippet'].splitlines()[0][:120] if m.get('snippet') else ''}"
+        for m in repo_match.get("matches", [])
+    )
+    match_text = (
+        f"{repo_match.get('status', 'not_checked')} — {repo_match.get('summary', '')}"
+        + (f"\n{match_lines}" if match_lines else "")
+    )
     return (
         "PIXEL BUG AGENT — AI-GENERATED PRELIMINARY DIAGNOSIS\n"
         "Review and verify before changing source code.\n\n"
         f"Category: {result['category']}\n"
         f"AI Suggested Severity: {result['severity']}\n"
+        f"Repository match: {match_text}\n"
         f"Root Cause: {result['root_cause']}\n"
         f"Affected Component: {result['affected_component']}\n\n"
         f"TO-DO LIST:\n{todos}\n\n"
