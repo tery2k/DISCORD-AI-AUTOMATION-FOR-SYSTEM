@@ -5,6 +5,10 @@ A personal "AI office" for running a mobile app's community and product feedback
 - **Backend (`services/api/`)** — Python Discord bot + FastAPI service with SQLite storage.
 - **Frontend (`apps/dashboard/`)** — React + TypeScript + Vite dashboard with a PixiJS isometric office.
 
+<p align="center">
+  <img src="apps/dashboard/src/assets/dashboard.png" alt="Dashboard Preview">
+</p>
+
 ```
 Discord server ──► Bot + API (Python, :8765) ──► SQLite
                         │   ▲
@@ -19,13 +23,13 @@ Discord server ──► Bot + API (Python, :8765) ──► SQLite
 
 ### The agents
 
-| Code | Agent | Role | Status |
-|------|-------|------|--------|
+| Code  | Agent     | Role                                      | Status                                 |
+| ----- | --------- | ----------------------------------------- | -------------------------------------- |
 | PX-00 | **Pixel** | Agency Director — command center overview | Live status via `/api/agency/overview` |
-| PX-01 | **Patch** | Bug Intelligence Analyst | Implemented |
-| PX-02 | **Spark** | Idea Researcher | Implemented |
-| PX-03 | **Orbit** | Release Manager | Placeholder (not implemented) |
-| PX-04 | **Echo** | Community Manager | Placeholder (not implemented) |
+| PX-01 | **Patch** | Bug Intelligence Analyst                  | Implemented                            |
+| PX-02 | **Spark** | Idea Researcher                           | Implemented                            |
+| PX-03 | **Orbit** | Release Manager                           | Placeholder (not implemented)          |
+| PX-04 | **Echo**  | Community Manager                         | Placeholder (not implemented)          |
 
 ### Patch — bug triage
 
@@ -34,7 +38,7 @@ Discord server ──► Bot + API (Python, :8765) ──► SQLite
 3. If a GitHub token is configured, it reads relevant source files (read-only, allowlisted, secrets redacted) to give the AI context.
 4. In the dashboard you can review reports, edit status/severity/notes, link duplicates, re-run the analysis, and press **Fixed** to post a "Bug #N fixed" embed back to the reporter's thread and mark the report Resolved.
 
-The AI only *suggests*. It never edits code, never claims to have run tests, and it cannot silently lower the intake severity.
+The AI only _suggests_. It never edits code, never claims to have run tests, and it cannot silently lower the intake severity.
 
 ### Spark — idea evaluation
 
@@ -48,8 +52,8 @@ The AI only *suggests*. It never edits code, never claims to have run tests, and
 - **Python 3.10+**
 - **Node.js 20.19+ or 22.12+** (current LTS is fine) and npm
 - A **Discord bot** you created in the [Discord Developer Portal](https://discord.com/developers/applications)
-- *(Optional)* an **OpenAI-compatible LLM endpoint** for AI triage and Spark scoring. The project is set up for a local FreeLLMAPI router at `http://127.0.0.1:31415/v1`, but any OpenAI-compatible `/v1` endpoint works. Without it, reports are still saved, but AI analysis shows **Failed** and Spark cannot score ideas.
-- *(Optional)* a **GitHub fine-grained token** (Contents: Read-only) so the AI can read your repo
+- _(Optional)_ an **OpenAI-compatible LLM endpoint** for AI triage and Spark scoring. The project is set up for a local FreeLLMAPI router at `http://127.0.0.1:31415/v1`, but any OpenAI-compatible `/v1` endpoint works. Without it, reports are still saved, but AI analysis shows **Failed** and Spark cannot score ideas.
+- _(Optional)_ a **GitHub fine-grained token** (Contents: Read-only) so the AI can read your repo
 
 ## Run locally
 
@@ -134,51 +138,51 @@ npm run preview    # preview the production build
 
 All backend settings live in `services/api/.env`. **Use placeholders below as a guide only — put your real values in your local `.env` and never commit it.**
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DISCORD_BOT_TOKEN` | Yes | Your bot token from the Developer Portal |
-| `BUG_FORUM_CHANNEL_ID` | Yes | ID of the Discord **forum** channel for bug reports |
-| `API_HOST` | No | Default `127.0.0.1`. Keep it loopback for same-PC use |
-| `API_PORT` | No | Default `8765` |
-| `ALLOWED_ORIGINS` | No | CORS origins, default `http://localhost:5173,http://127.0.0.1:5173` |
-| `BUG_API_TOKEN` | Only if `API_HOST` is not loopback | Bearer token required on `/api/*` routes |
-| `LLM_BASE_URL` | For AI | OpenAI-compatible base URL, e.g. `http://127.0.0.1:31415/v1` |
-| `LLM_API_KEY` | For AI | Key for your LLM endpoint |
-| `LLM_MODEL` | No | Default `auto` |
-| `LLM_TIMEOUT` | No | Seconds, default `45` |
-| `AI_AUTO_ANALYZE` | No | Default `true`: run AI diagnosis automatically when a bug report arrives, and on startup for reports still Pending/Analyzing/Failed. `false` = manual only (**Run AI Diagnosis** button) |
-| `GITHUB_REPOSITORY` | For source context | `owner/repository` |
-| `GITHUB_BRANCH` | No | Default `main` |
-| `GITHUB_TOKEN` | For source context | Fine-grained token, Contents: Read-only |
-| `BUG_FIXED_CHANNEL_ID` | No | Post "fixed" messages here; leave `0`/empty to reply in the reporter's thread |
-| `SPARK_SUGGESTION_CHANNEL_IDS` | For Spark | Comma-separated suggestion channel IDs |
-| `SPARK_REPORT_CHANNEL_ID` | For Spark | Channel that receives Spark recommendation embeds |
-| `SPARK_INTERVAL_HOURS` | No | Hours between scheduled runs. `0` = manual only (code default is `24`) |
-| `SPARK_TOP_N` | No | Ideas sent per run, default `3` |
-| `SPARK_MIN_SCORE` | No | Minimum score to send, default `60` |
-| `SPARK_AUTO_NOTIFY` | No | `true` = scheduled runs also post to Discord; default `false` |
-| `SPARK_GROUP_THRESHOLD` | No | Similarity threshold for grouping suggestions, default `0.4` |
-| `SPARK_LLM_MODEL` | No | Spark-only model override (defaults to `LLM_MODEL`) |
+| Variable                       | Required                           | Description                                                                                                                                                                              |
+| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DISCORD_BOT_TOKEN`            | Yes                                | Your bot token from the Developer Portal                                                                                                                                                 |
+| `BUG_FORUM_CHANNEL_ID`         | Yes                                | ID of the Discord **forum** channel for bug reports                                                                                                                                      |
+| `API_HOST`                     | No                                 | Default `127.0.0.1`. Keep it loopback for same-PC use                                                                                                                                    |
+| `API_PORT`                     | No                                 | Default `8765`                                                                                                                                                                           |
+| `ALLOWED_ORIGINS`              | No                                 | CORS origins, default `http://localhost:5173,http://127.0.0.1:5173`                                                                                                                      |
+| `BUG_API_TOKEN`                | Only if `API_HOST` is not loopback | Bearer token required on `/api/*` routes                                                                                                                                                 |
+| `LLM_BASE_URL`                 | For AI                             | OpenAI-compatible base URL, e.g. `http://127.0.0.1:31415/v1`                                                                                                                             |
+| `LLM_API_KEY`                  | For AI                             | Key for your LLM endpoint                                                                                                                                                                |
+| `LLM_MODEL`                    | No                                 | Default `auto`                                                                                                                                                                           |
+| `LLM_TIMEOUT`                  | No                                 | Seconds, default `45`                                                                                                                                                                    |
+| `AI_AUTO_ANALYZE`              | No                                 | Default `true`: run AI diagnosis automatically when a bug report arrives, and on startup for reports still Pending/Analyzing/Failed. `false` = manual only (**Run AI Diagnosis** button) |
+| `GITHUB_REPOSITORY`            | For source context                 | `owner/repository`                                                                                                                                                                       |
+| `GITHUB_BRANCH`                | No                                 | Default `main`                                                                                                                                                                           |
+| `GITHUB_TOKEN`                 | For source context                 | Fine-grained token, Contents: Read-only                                                                                                                                                  |
+| `BUG_FIXED_CHANNEL_ID`         | No                                 | Post "fixed" messages here; leave `0`/empty to reply in the reporter's thread                                                                                                            |
+| `SPARK_SUGGESTION_CHANNEL_IDS` | For Spark                          | Comma-separated suggestion channel IDs                                                                                                                                                   |
+| `SPARK_REPORT_CHANNEL_ID`      | For Spark                          | Channel that receives Spark recommendation embeds                                                                                                                                        |
+| `SPARK_INTERVAL_HOURS`         | No                                 | Hours between scheduled runs. `0` = manual only (code default is `24`)                                                                                                                   |
+| `SPARK_TOP_N`                  | No                                 | Ideas sent per run, default `3`                                                                                                                                                          |
+| `SPARK_MIN_SCORE`              | No                                 | Minimum score to send, default `60`                                                                                                                                                      |
+| `SPARK_AUTO_NOTIFY`            | No                                 | `true` = scheduled runs also post to Discord; default `false`                                                                                                                            |
+| `SPARK_GROUP_THRESHOLD`        | No                                 | Similarity threshold for grouping suggestions, default `0.4`                                                                                                                             |
+| `SPARK_LLM_MODEL`              | No                                 | Spark-only model override (defaults to `LLM_MODEL`)                                                                                                                                      |
 
 ## API reference
 
 When `BUG_API_TOKEN` is set, every `/api/*` route needs `Authorization: Bearer <token>`.
 
-| Method | Route | Purpose |
-|--------|-------|---------|
-| GET | `/health` | Service health |
-| GET | `/api/agency/overview` | Command-center status, bug counts, recent reports |
-| GET | `/api/ai/status` | Whether AI/GitHub are configured, active analyses |
-| GET | `/api/bugs` | List reports (`limit`, `status`, `severity` filters) |
-| GET | `/api/bugs/{id}` | Report detail with structured AI analysis |
-| PATCH | `/api/bugs/{id}` | Update status, severity, or notes |
-| POST | `/api/bugs/{id}/fixed` | Mark Resolved and announce in Discord |
-| POST | `/api/bugs/{id}/duplicate` | Link a duplicate report |
-| POST | `/api/bugs/{id}/reanalyze` | Re-run AI analysis (409 if already running) |
-| GET | `/api/repository/files`, `/api/repository/file?path=` | Allowlisted read-only source browsing |
-| GET | `/api/spark/status`, `/suggestions`, `/ideas`, `/runs` | Spark data |
-| POST | `/api/spark/evaluate` | Run an evaluation now |
-| POST | `/api/spark/ideas/{group_id}/send` · `/dismiss` · `/restore` | Manage an idea |
+| Method | Route                                                        | Purpose                                              |
+| ------ | ------------------------------------------------------------ | ---------------------------------------------------- |
+| GET    | `/health`                                                    | Service health                                       |
+| GET    | `/api/agency/overview`                                       | Command-center status, bug counts, recent reports    |
+| GET    | `/api/ai/status`                                             | Whether AI/GitHub are configured, active analyses    |
+| GET    | `/api/bugs`                                                  | List reports (`limit`, `status`, `severity` filters) |
+| GET    | `/api/bugs/{id}`                                             | Report detail with structured AI analysis            |
+| PATCH  | `/api/bugs/{id}`                                             | Update status, severity, or notes                    |
+| POST   | `/api/bugs/{id}/fixed`                                       | Mark Resolved and announce in Discord                |
+| POST   | `/api/bugs/{id}/duplicate`                                   | Link a duplicate report                              |
+| POST   | `/api/bugs/{id}/reanalyze`                                   | Re-run AI analysis (409 if already running)          |
+| GET    | `/api/repository/files`, `/api/repository/file?path=`        | Allowlisted read-only source browsing                |
+| GET    | `/api/spark/status`, `/suggestions`, `/ideas`, `/runs`       | Spark data                                           |
+| POST   | `/api/spark/evaluate`                                        | Run an evaluation now                                |
+| POST   | `/api/spark/ideas/{group_id}/send` · `/dismiss` · `/restore` | Manage an idea                                       |
 
 ## Tests
 
@@ -235,11 +239,11 @@ ai-office/
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---------|-----|
-| `DISCORD_BOT_TOKEN is missing` | You haven't created `.env`, or the token is still a placeholder |
-| Bot connects but ignores posts | Enable **Message Content Intent**; check the channel IDs and that the bot can see those channels |
-| `BUG_API_TOKEN is required…` | `API_HOST` isn't loopback. Set it back to `127.0.0.1` or set a token |
-| Dashboard shows no data / CORS error | Backend isn't running, `VITE_BUG_API_URL` is wrong, or your dashboard origin isn't in `ALLOWED_ORIGINS`. Restart Vite after editing `.env.local` |
-| AI status stays **Failed** | Open the report in the dashboard: the red message under **AI Diagnosis** says the exact reason (key missing, endpoint unreachable, bad model...). Click **Test LLM connection**, fix `services/api/.env`, restart `py bot.py`, then **Run AI Diagnosis again**. You can also open `http://127.0.0.1:8765/api/ai/status` |
-| Port 8765 already in use | Change `API_PORT` and update `VITE_BUG_API_URL` to match |
+| Problem                              | Fix                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DISCORD_BOT_TOKEN is missing`       | You haven't created `.env`, or the token is still a placeholder                                                                                                                                                                                                                                                         |
+| Bot connects but ignores posts       | Enable **Message Content Intent**; check the channel IDs and that the bot can see those channels                                                                                                                                                                                                                        |
+| `BUG_API_TOKEN is required…`         | `API_HOST` isn't loopback. Set it back to `127.0.0.1` or set a token                                                                                                                                                                                                                                                    |
+| Dashboard shows no data / CORS error | Backend isn't running, `VITE_BUG_API_URL` is wrong, or your dashboard origin isn't in `ALLOWED_ORIGINS`. Restart Vite after editing `.env.local`                                                                                                                                                                        |
+| AI status stays **Failed**           | Open the report in the dashboard: the red message under **AI Diagnosis** says the exact reason (key missing, endpoint unreachable, bad model...). Click **Test LLM connection**, fix `services/api/.env`, restart `py bot.py`, then **Run AI Diagnosis again**. You can also open `http://127.0.0.1:8765/api/ai/status` |
+| Port 8765 already in use             | Change `API_PORT` and update `VITE_BUG_API_URL` to match                                                                                                                                                                                                                                                                |
