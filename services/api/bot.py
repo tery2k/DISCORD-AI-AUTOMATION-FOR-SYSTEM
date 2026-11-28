@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 import uvicorn
 
@@ -18,7 +19,7 @@ from database import (
     init_db, save_report, list_reports, get_report, update_report,
     link_duplicate, set_ai_state, save_ai_result, connect as bug_db_connect,
 )
-from ai_engine import analyze_bug, check_connection, close_ai_client, get_last_error
+from ai_engine import analyze_bug, check_connection, close_ai_client, get_last_error, select_relevant_files
 import github_reader
 import spark_db
 import spark_engine
@@ -41,20 +42,62 @@ ai_tasks: dict[int, asyncio.Task] = {}
 ai_semaphore = asyncio.Semaphore(2)
 
 
+async def gather_source_files(report_id: int, title: str, body: str, tags: list[str]) -> list[dict[str, str]]:
+    """Read-only repo context. Stage 1: the AI picks files from the real repo tree.
+    Stage 2: read them. Falls back to keyword matching if the picker returns nothing."""
+    if not (settings.github_token and settings.github_repository):
+        return []
+    try:
+        paths = await asyncio.to_thread(github_reader.list_source_paths)
+        picked = await select_relevant_files(title, body, tags, paths)
+        files = await asyncio.to_thread(github_reader.read_files, picked) if picked else []
+        if not files:
+            files = await asyncio.to_thread(github_reader.get_relevant_repository_context, title, body, tags)
+        log.info("Retrieved %s GitHub source file(s) for bug #%s", len(files), report_id)
+        return files
+    except Exception:
+        log.exception("GitHub source retrieval failed for bug #%s; continuing without source context", report_id)
+        return []
+
+
+def format_ai_notes(result: dict) -> str:
+    """Readable plain-text version stored in investigation_notes (the dashboard shows the structured data)."""
+    steps = "\n".join(f"- {step}" for step in result["investigation_steps"])
+    evidence = "\n".join(f"- {item}" for item in result["evidence"])
+    missing = "\n".join(f"- {item}" for item in result["missing_information"])
+    files = ", ".join(result.get("repository_files_inspected", [])) or "None"
+    todos = "\n".join(
+        f"[ ] ({t['priority']}, {t['kind']}) {t['title']}"
+        + (f" [{t['file']}]" if t.get("file") else "")
+        + (f"\n      Done when: {t['done_when']}" if t.get("done_when") else "")
+        for t in result.get("todo_list", [])
+    ) or "None"
+    patches = result.get("patches", [])
+    patch_text = "\n\n".join(f"{p['explanation']}\n{p['diff']}" for p in patches) or "None (no verified patch could be built from the files read)."
+    return (
+        "PIXEL BUG AGENT — AI-GENERATED PRELIMINARY DIAGNOSIS\n"
+        "Review and verify before changing source code.\n\n"
+        f"Category: {result['category']}\n"
+        f"AI Suggested Severity: {result['severity']}\n"
+        f"Root Cause: {result['root_cause']}\n"
+        f"Affected Component: {result['affected_component']}\n\n"
+        f"TO-DO LIST:\n{todos}\n\n"
+        f"Investigation Steps:\n{steps}\n\n"
+        f"Suggested Fix: {result['suggested_fix']}\n\n"
+        f"Proposed Patches (verified against the repository text that was read; NOT tested):\n{patch_text}\n\n"
+        f"Evidence from Report:\n{evidence}\n\n"
+        f"Missing Information:\n{missing}\n\n"
+        f"Confidence: {result['confidence']}% — {result['confidence_explanation']}\n"
+        f"Read-only repository files inspected: {files}. No files were edited."
+    )
+
+
 async def analyze_and_update_report(report_id: int, title: str, body: str, tags: list[str]) -> None:
     """Analyze after persistence. Any AI failure leaves the original report intact."""
     async with ai_semaphore:
         try:
             await asyncio.to_thread(set_ai_state, report_id, "Analyzing", "")
-            source_files = []
-            if settings.github_token and settings.github_repository:
-                try:
-                    source_files = await asyncio.to_thread(
-                        github_reader.get_relevant_repository_context, title, body, tags
-                    )
-                    log.info("Retrieved %s GitHub source file(s) for bug #%s", len(source_files), report_id)
-                except Exception:
-                    log.exception("GitHub source retrieval failed for bug #%s; continuing without source context", report_id)
+            source_files = await gather_source_files(report_id, title, body, tags)
 
             result = await analyze_bug(title, body, tags, source_files)
             if not result:
@@ -64,25 +107,7 @@ async def analyze_and_update_report(report_id: int, title: str, body: str, tags:
                 )
                 return
 
-            steps = "\n".join(f"- {step}" for step in result["investigation_steps"])
-            evidence = "\n".join(f"- {item}" for item in result["evidence"])
-            missing = "\n".join(f"- {item}" for item in result["missing_information"])
-            files = ", ".join(result.get("repository_files_inspected", [])) or "None"
-            notes = (
-                "PIXEL BUG AGENT — AI-GENERATED PRELIMINARY DIAGNOSIS\n"
-                "Review and verify before changing source code.\n\n"
-                f"Category: {result['category']}\n"
-                f"AI Suggested Severity: {result['severity']}\n"
-                f"Root Cause: {result['root_cause']}\n"
-                f"Affected Component: {result['affected_component']}\n\n"
-                f"Investigation Steps:\n{steps}\n\n"
-                f"Suggested Fix: {result['suggested_fix']}\n\n"
-                f"Code Example:\n{result['code_example']}\n\n"
-                f"Evidence from Report:\n{evidence}\n\n"
-                f"Missing Information:\n{missing}\n\n"
-                f"Confidence: {result['confidence']}% — {result['confidence_explanation']}\n"
-                f"Read-only repository files inspected: {files}. No files were edited."
-            )
+            notes = format_ai_notes(result)
             await asyncio.to_thread(save_ai_result, report_id, result, notes)
             log.info("AI analysis completed for bug report #%s", report_id)
         except asyncio.CancelledError:
@@ -480,6 +505,18 @@ async def reanalyze_bug(report_id: int):
     if not scheduled:
         raise HTTPException(status_code=409, detail="AI analysis is already running for this report.")
     return {"scheduled": True, "report": get_report(report_id)}
+
+
+@api.get("/api/bugs/{report_id}/patch", response_class=PlainTextResponse)
+def bug_patch(report_id: int):
+    """Combined unified diff of the AI's verified patches. Apply manually with `git apply` after review."""
+    item = get_report(report_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report not found")
+    patches = (item.get("ai_analysis") or {}).get("patches") or []
+    if not patches:
+        raise HTTPException(status_code=404, detail="No verified patch is available for this report.")
+    return "\n".join(p["diff"] for p in patches)
 
 
 @api.patch("/api/bugs/{report_id}")

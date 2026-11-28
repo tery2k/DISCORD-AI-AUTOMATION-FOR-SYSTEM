@@ -34,7 +34,7 @@ class Settings:
     llm_base_url: str = os.getenv("LLM_BASE_URL", "http://127.0.0.1:31415/v1").strip()
     llm_api_key: str = _secret("LLM_API_KEY")
     llm_model: str = os.getenv("LLM_MODEL", "auto").strip() or "auto"
-    llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "45"))
+    llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "120"))
     ai_auto_analyze: bool = os.getenv("AI_AUTO_ANALYZE", "true").strip().lower() in ("1", "true", "yes", "on")
     github_repository: str = os.getenv("GITHUB_REPOSITORY", "").strip().strip("/")
     github_branch: str = os.getenv("GITHUB_BRANCH", "main").strip() or "main"

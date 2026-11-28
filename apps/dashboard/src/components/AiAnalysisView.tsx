@@ -1,8 +1,28 @@
-import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, Download } from "lucide-react";
 import "../styles/ai-analysis.css";
 
+export type AiTodo = {
+  title: string;
+  priority?: "P1" | "P2" | "P3" | string;
+  kind?: string;
+  file?: string;
+  details?: string;
+  done_when?: string;
+};
+
+export type AiPatch = {
+  path: string;
+  explanation?: string;
+  before?: string;
+  after?: string;
+  diff?: string;
+  verified_against_repo?: boolean;
+};
+
 export type AiAnalysis = {
+  todo_list?: AiTodo[];
+  patches?: AiPatch[];
   category?: string;
   severity?: string;
   root_cause?: string;
@@ -60,8 +80,119 @@ function Section({
   );
 }
 
-export default function AiAnalysisView({ analysis }: { analysis: AiAnalysis }) {
+function useCopy() {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1500);
+    } catch {
+      /* clipboard blocked: user can still select the text */
+    }
+  };
+  return { copiedKey, copy };
+}
+
+function TodoList({ reportId, todos }: { reportId?: number; todos: AiTodo[] }) {
+  const storageKey = reportId !== undefined ? `bugops-todo-${reportId}` : null;
+  const [done, setDone] = useState<string[]>([]);
+
+  // Checked state is a personal convenience, so it lives in this browser only (never sent to the AI or Discord).
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      setDone(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      setDone([]);
+    }
+  }, [storageKey]);
+
+  const toggle = (title: string) => {
+    setDone((current) => {
+      const next = current.includes(title) ? current.filter((t) => t !== title) : [...current, title];
+      if (storageKey) {
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          /* storage unavailable: state still works for this session */
+        }
+      }
+      return next;
+    });
+  };
+
+  return (
+    <ul className="ai-todos">
+      {todos.map((todo, index) => {
+        const checked = done.includes(todo.title);
+        return (
+          <li key={`${index}-${todo.title}`} className={checked ? "ai-todo ai-todo-done" : "ai-todo"}>
+            <label>
+              <input type="checkbox" checked={checked} onChange={() => toggle(todo.title)} />
+              <span className="ai-todo-main">
+                <span className="ai-todo-head">
+                  <span className={`ai-pri ai-pri-${(todo.priority || "P2").toLowerCase()}`}>{todo.priority || "P2"}</span>
+                  {todo.kind && <span className="ai-kind">{todo.kind}</span>}
+                  <strong>{todo.title}</strong>
+                </span>
+                {todo.details && <span className="ai-todo-line">{todo.details}</span>}
+                {todo.file && <code className="ai-todo-file">{todo.file}</code>}
+                {todo.done_when && (
+                  <span className="ai-todo-line ai-todo-done-when">
+                    <em>Done when:</em> {todo.done_when}
+                  </span>
+                )}
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function DiffView({ diff }: { diff: string }) {
+  return (
+    <pre className="ai-diff">
+      <code>
+        {diff.split("\n").map((line, index) => {
+          let cls = "";
+          if (line.startsWith("+++") || line.startsWith("---")) cls = "ai-diff-file";
+          else if (line.startsWith("@@")) cls = "ai-diff-hunk";
+          else if (line.startsWith("+")) cls = "ai-diff-add";
+          else if (line.startsWith("-")) cls = "ai-diff-del";
+          return (
+            <span key={index} className={`ai-diff-line ${cls}`}>
+              {line || " "}
+            </span>
+          );
+        })}
+      </code>
+    </pre>
+  );
+}
+
+function downloadPatch(patches: AiPatch[], reportId?: number) {
+  const text = patches.map((p) => p.diff || "").join("\n");
+  const blob = new Blob([text], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = reportId !== undefined ? `bug-${reportId}.patch` : "bug-fix.patch";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export default function AiAnalysisView({ analysis, reportId }: { analysis: AiAnalysis; reportId?: number }) {
   const [copied, setCopied] = useState(false);
+  const { copiedKey, copy } = useCopy();
+  const todos = (analysis.todo_list || []).filter((t) => t && typeof t.title === "string");
+  const patches = (analysis.patches || []).filter((p) => p && typeof p.diff === "string" && p.diff);
   const confidence = Math.max(0, Math.min(100, Number(analysis.confidence ?? 0)));
   const severity = (analysis.severity || "Low").toLowerCase();
   const code = (analysis.code_example || "").trim();
@@ -111,6 +242,53 @@ export default function AiAnalysisView({ analysis }: { analysis: AiAnalysis }) {
 
       <Section title="Suggested fix" open>
         <p className="ai-text">{analysis.suggested_fix || "No fix suggested yet."}</p>
+      </Section>
+
+      <Section title="To-do list" count={todos.length} open={todos.length > 0}>
+        {todos.length ? (
+          <TodoList reportId={reportId} todos={todos} />
+        ) : (
+          <p className="ai-muted">No to-do list was generated. Run the AI Diagnosis again.</p>
+        )}
+      </Section>
+
+      <Section title="Proposed code patches" count={patches.length} open={patches.length > 0}>
+        {patches.length ? (
+          <>
+            <p className="ai-muted ai-patch-warning">
+              Verified to match the repository text the AI read, but NOT compiled or tested. Review, then apply
+              with <code>git apply</code>.
+            </p>
+            <div className="ai-patch-actions">
+              <button type="button" onClick={() => void copy("all", patches.map((p) => p.diff).join("\n"))}>
+                {copiedKey === "all" ? <Check size={13} /> : <Copy size={13} />} {copiedKey === "all" ? "Copied" : "Copy all"}
+              </button>
+              <button type="button" onClick={() => downloadPatch(patches, reportId)}>
+                <Download size={13} /> Download .patch
+              </button>
+            </div>
+            {patches.map((patch, index) => (
+              <div className="ai-code ai-patch" key={`${patch.path}-${index}`}>
+                <div className="ai-code-bar">
+                  <span>
+                    <code>{patch.path}</code> <span className="ai-verified">matches repo</span>
+                  </span>
+                  <button type="button" onClick={() => void copy(`p${index}`, patch.diff || "")}>
+                    {copiedKey === `p${index}` ? <Check size={13} /> : <Copy size={13} />}{" "}
+                    {copiedKey === `p${index}` ? "Copied" : "Copy diff"}
+                  </button>
+                </div>
+                {patch.explanation && <p className="ai-patch-note">{patch.explanation}</p>}
+                <DiffView diff={patch.diff || ""} />
+              </div>
+            ))}
+          </>
+        ) : (
+          <p className="ai-muted">
+            No verified patch. This happens when the relevant source files could not be read or the AI could not
+            point to exact code. Check &ldquo;Missing information&rdquo; and &ldquo;Repository files read&rdquo; below.
+          </p>
+        )}
       </Section>
 
       <Section title="What to check, in order" count={analysis.investigation_steps?.length} open>

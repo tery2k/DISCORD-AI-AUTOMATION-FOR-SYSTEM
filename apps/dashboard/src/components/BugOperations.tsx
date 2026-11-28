@@ -723,7 +723,7 @@ export default function BugOperations({ view }: Props) {
                 </button>
               </div>
               {aiTestResult && <p className="bugops-ai-test">{aiTestResult}</p>}
-              {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} />}
+              {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} reportId={selected.id} />}
             </div>
 
             <div className="bugops-fix-panel">

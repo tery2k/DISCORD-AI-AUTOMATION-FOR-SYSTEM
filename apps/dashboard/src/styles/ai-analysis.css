@@ -66,6 +66,43 @@
 .ai-files { display: flex; flex-wrap: wrap; gap: 8px; }
 .ai-files code { padding: 4px 8px; font: 12px ui-monospace, Consolas, monospace; background: #11142a; border: 1px solid #343852; overflow-wrap: anywhere; }
 
+
+/* To-do list */
+.ai-todos { list-style: none; margin: 0; padding: 0; }
+.ai-todo { margin: 0 0 8px; border: 1px solid #343852; background: #1b2037; }
+.ai-todo label { display: flex; gap: 10px; padding: 10px 12px; cursor: pointer; align-items: flex-start; }
+.ai-todo input[type="checkbox"] { margin-top: 4px; accent-color: #e9b949; flex: none; width: 16px; height: 16px; }
+.ai-todo-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ai-todo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; line-height: 1.5; }
+.ai-todo-line { font-size: 13px; line-height: 1.65; color: #c5c9d9; overflow-wrap: anywhere; }
+.ai-todo-done-when em { font-style: normal; color: #e9b949; }
+.ai-todo-file { align-self: flex-start; padding: 2px 7px; font: 12px ui-monospace, Consolas, monospace; background: #11142a; border: 1px solid #343852; overflow-wrap: anywhere; }
+.ai-todo-done .ai-todo-head strong { text-decoration: line-through; color: #8a90ad; }
+.ai-todo-done .ai-todo-line { opacity: .6; }
+.ai-pri, .ai-kind { padding: 1px 7px; font-size: 11px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; }
+.ai-pri-p1 { background: #ff6b6b26; color: #ff8a8a; }
+.ai-pri-p2 { background: #e9b94926; color: #e9b949; }
+.ai-pri-p3 { background: #62d6a526; color: #62d6a5; }
+.ai-kind { background: #343852; color: #c5c9d9; }
+
+/* Patches */
+.ai-patch-warning { margin-bottom: 10px; }
+.ai-patch-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ai-patch-actions button {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; font-size: 12px;
+  cursor: pointer; color: #e7e8f0; background: #292d4b; border: 1px solid #424866;
+}
+.ai-patch { margin-bottom: 12px; }
+.ai-patch-note { margin: 0; padding: 10px 14px; font-size: 13px; line-height: 1.65; color: #c5c9d9; border-bottom: 1px solid #343852; }
+.ai-verified { margin-left: 6px; padding: 1px 7px; font-size: 11px; font-weight: 800; color: #62d6a5; background: #62d6a526; }
+.ai-diff { margin: 0; padding: 8px 0; max-height: 420px; overflow: auto; font: 12.5px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; color: #e7e8f0; }
+.ai-diff code { display: block; min-width: max-content; }
+.ai-diff-line { display: block; padding: 0 14px; white-space: pre; }
+.ai-diff-add { background: #62d6a51f; color: #8ff0c8; }
+.ai-diff-del { background: #ff6b6b1f; color: #ffa3a3; }
+.ai-diff-hunk { color: #9ba1bf; background: #ffffff0a; }
+.ai-diff-file { color: #aab0cc; font-weight: 700; }
+
 @media (max-width: 640px) {
   .bugops-modal { padding: 18px 16px; }
   .ai-summary { grid-template-columns: 1fr; }

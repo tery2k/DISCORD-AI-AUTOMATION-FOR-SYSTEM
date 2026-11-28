@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -9,8 +10,10 @@ import urllib.request
 from config import settings
 
 MAX_FILE_BYTES = 200_000
-MAX_CONTEXT_FILES = 5
-MAX_CONTEXT_CHARS = 24_000
+MAX_CONTEXT_FILES = 8
+MAX_CONTEXT_CHARS = 60_000
+MAX_CHARS_PER_FILE = 12_000
+TREE_CACHE_SECONDS = 60
 ALLOWED_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".sql", ".md"}
 IGNORED_PARTS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "coverage", "migrations"}
 SENSITIVE_NAME_PARTS = ("secret", "credential", "token", "private", "service-account", "firebase-admin", "id_rsa", "apikey", "api-key")
@@ -64,14 +67,45 @@ def _request(path: str):
         raise RuntimeError(f"GitHub API returned HTTP {exc.code}") from exc
 
 
+_tree_cache: dict = {"at": 0.0, "key": "", "items": []}
+
+
 def list_repository_files():
+    """Allowlisted source files in the repo. Cached briefly so one analysis does not hit GitHub repeatedly."""
+    key = settings.github_repository + "@" + settings.github_branch
+    if _tree_cache["key"] == key and time.monotonic() - _tree_cache["at"] < TREE_CACHE_SECONDS:
+        return list(_tree_cache["items"])
     tree = _request("git/trees/" + urllib.parse.quote(settings.github_branch, safe="") + "?recursive=1")
-    return [
+    items = [
         {"path": item["path"], "size": item.get("size", 0), "type": item["type"]}
         for item in tree.get("tree", [])
         if item.get("type") == "blob" and item.get("size", 0) <= MAX_FILE_BYTES
         and _is_safe_path(item["path"])
     ]
+    _tree_cache.update(at=time.monotonic(), key=key, items=items)
+    return list(items)
+
+
+def list_source_paths(limit: int = 600) -> list[str]:
+    """Approved file paths only (no contents), used by the AI file picker."""
+    return [item["path"] for item in list_repository_files()][:limit]
+
+
+def read_files(paths: list[str]) -> list[dict[str, str]]:
+    """Read approved files (read-only) within the context budget. Unreadable paths are skipped."""
+    context, total = [], 0
+    for path in paths[:MAX_CONTEXT_FILES]:
+        if total >= MAX_CONTEXT_CHARS:
+            break
+        try:
+            data = read_repository_file(path)
+        except (RuntimeError, FileNotFoundError, ValueError):
+            continue
+        content = data["content"][:min(MAX_CHARS_PER_FILE, MAX_CONTEXT_CHARS - total)]
+        if content.strip():
+            context.append({"path": data["path"], "content": content})
+            total += len(content)
+    return context
 
 
 def read_repository_file(path: str):
@@ -120,7 +154,7 @@ def get_relevant_repository_context(title: str, description: str, tags: list[str
             continue
         content = file_data["content"]
         remaining = MAX_CONTEXT_CHARS - total_chars
-        content = content[:min(8000, remaining)]
+        content = content[:min(MAX_CHARS_PER_FILE, remaining)]
         if content.strip():
             context.append({"path": path, "content": content})
             total_chars += len(content)
