@@ -5,12 +5,26 @@ import logging
 import re
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 from config import settings
 
 log = logging.getLogger("pixel-bug-agent.ai")
 _client: AsyncOpenAI | None = None
 _client_lock = asyncio.Lock()
+_last_error = ""
+
+
+def get_last_error() -> str:
+    """Short, key-free reason for the most recent AI failure (shown in the dashboard)."""
+    return _last_error
+
+
+def _set_error(message: str) -> None:
+    global _last_error
+    message = " ".join(str(message).split())
+    if settings.llm_api_key:
+        message = message.replace(settings.llm_api_key, "[REDACTED]")
+    _last_error = message[:300]
 
 CATEGORIES = {"UI", "Backend", "Database", "API", "Security", "Performance", "Other"}
 SEVERITIES = {"Low", "Medium", "High", "Critical"}
@@ -35,9 +49,17 @@ def _get_client() -> AsyncOpenAI | None:
 
 def _extract_json(content: str) -> dict[str, Any]:
     text = (content or "").strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
-    value = json.loads(text)
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        # Some models add prose around the JSON: take the outermost {...}
+        start, end = text.find("{"), text.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        value = json.loads(text[start : end + 1])
     if not isinstance(value, dict):
         raise ValueError("AI response must be a JSON object")
     return value
@@ -90,6 +112,7 @@ async def analyze_bug(title: str, description: str, tags: list[str], source_file
     client = _get_client()
     if client is None:
         log.info("AI analysis skipped: LLM_API_KEY is not configured")
+        _set_error("LLM_API_KEY is not configured. Put it in services/api/.env and restart the bot.")
         return None
 
     report = {
@@ -130,9 +153,7 @@ No markdown fences, no extra prose. If uncertain, say so.
 """.strip()
 
     try:
-        response = await client.chat.completions.create(
-            model=settings.llm_model,
-            messages=[
+        messages = [
                 {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
@@ -143,10 +164,18 @@ No markdown fences, no extra prose. If uncertain, say so.
                         + source_context
                     ),
                 },
-            ],
-            temperature=0.1,
-            max_tokens=1400,
-        )
+        ]
+        try:
+            response = await client.chat.completions.create(
+                model=settings.llm_model, messages=messages, temperature=0.1, max_tokens=2500,
+            )
+        except BadRequestError as exc:
+            # Newer / reasoning models reject temperature and max_tokens: retry with the newer parameter.
+            if not any(word in str(exc) for word in ("max_tokens", "max_completion_tokens", "temperature")):
+                raise
+            response = await client.chat.completions.create(
+                model=settings.llm_model, messages=messages, max_completion_tokens=2500,
+            )
         if not response.choices:
             raise ValueError("AI provider returned no completion choices")
         content = response.choices[0].message.content or ""
@@ -175,8 +204,9 @@ No markdown fences, no extra prose. If uncertain, say so.
             "repository_files_inspected": source_paths,
             "repository_context_available": bool(source_paths),
         }
-    except Exception:
+    except Exception as exc:
         log.exception("AI diagnosis failed; report remains stored")
+        _set_error(f"{type(exc).__name__}: {exc}")
         return None
 
 

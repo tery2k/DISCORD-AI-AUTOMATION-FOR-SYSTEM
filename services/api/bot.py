@@ -18,7 +18,7 @@ from database import (
     init_db, save_report, list_reports, get_report, update_report,
     link_duplicate, set_ai_state, save_ai_result, connect as bug_db_connect,
 )
-from ai_engine import analyze_bug, close_ai_client
+from ai_engine import analyze_bug, close_ai_client, get_last_error
 import github_reader
 import spark_db
 import spark_engine
@@ -60,7 +60,7 @@ async def analyze_and_update_report(report_id: int, title: str, body: str, tags:
             if not result:
                 await asyncio.to_thread(
                     set_ai_state, report_id, "Failed",
-                    "AI provider unavailable, not configured, or returned an invalid response. Check the service logs and retry.",
+                    "AI analysis failed: " + (get_last_error() or "unknown error") + " (see service logs, then retry)",
                 )
                 return
 
