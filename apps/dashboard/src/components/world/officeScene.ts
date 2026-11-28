@@ -442,6 +442,12 @@ function drawBackWalls(g: Graphics) {
   // Left wall: wall screen + window
   drawWallMonitor(g);
   wallWindow(g, "L", 5.4, 8.4, 34, 82);
+
+  // Extra wall life: clock, poster, neon plate (its light is a separate layer) + fairy-light wire
+  drawWallClock(g);
+  drawPoster(g);
+  rectX(g, 0, 8.62, 10.25, 56, 86, 0x1d2240, true);
+  drawFairyWire(g);
 }
 
 /* ------------------------------------------------------------------ */
@@ -731,6 +737,278 @@ function drawPapers(g: Graphics, gx: number, gy: number) {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Extra life: light, wall decor, and the new furniture                */
+/* ------------------------------------------------------------------ */
+
+/** Soft light: stacked discs, each faint, so it reads as a radial falloff (drawn with additive blend). */
+function glowDisc(
+  g: Graphics,
+  x: number,
+  y: number,
+  r: number,
+  color: number,
+  alpha: number,
+) {
+  for (let i = 0; i < 4; i += 1) {
+    g.circle(x, y, r * (1 - i * 0.22)).fill({ color, alpha: alpha / 3 });
+  }
+}
+
+function drawWallClock(g: Graphics) {
+  rectY(g, 0, 8.86, 9.34, 64, 80, 0xdfe6f5, true);
+  rectY(g, 0, 8.92, 9.28, 66, 78, 0xf8f8f2);
+  const c = P(9.1, 0, 72);
+  px(g, Math.round(c.x) - 1, Math.round(c.y) - 4, 1, 5, INK); // hour hand
+  px(g, Math.round(c.x), Math.round(c.y) - 1, 4, 1, INK); // minute hand
+  px(g, Math.round(c.x) - 1, Math.round(c.y) - 1, 2, 2, 0xf07878);
+}
+
+function drawPoster(g: Graphics) {
+  rectX(g, 0, 12.95, 13.85, 42, 84, 0xd9c9a3, true);
+  rectX(g, 0, 13.02, 13.78, 46, 80, 0x2a3a6a);
+  rectX(g, 0, 13.35, 13.62, 66, 74, 0xf6c85f); // sun
+  rectX(g, 0, 13.02, 13.45, 46, 58, 0x3f9a74); // hills
+  rectX(g, 0, 13.4, 13.78, 46, 53, 0x2a6a53);
+  rectX(g, 0, 13.12, 13.68, 76, 78, 0xf2f0e8); // "SHIP IT" bar
+}
+
+const FAIRY_Z = 91;
+const FAIRY_SAG = 4;
+const BULB_COLORS = [0xff9fb8, 0xf6d878, 0x9ed0ff, 0xa6f0c6];
+
+function fairyAt(plane: "R" | "L", u: number): Pt {
+  const f = (u % 2) / 2;
+  const z = FAIRY_Z - Math.sin(f * Math.PI) * FAIRY_SAG;
+  return plane === "R" ? P(u, 0, z) : P(0, u, z);
+}
+
+function drawFairyWire(g: Graphics) {
+  for (const plane of ["R", "L"] as const) {
+    for (let u = 0.1; u < GRID - 0.1; u += 0.25) {
+      const p = fairyAt(plane, u);
+      px(g, Math.round(p.x), Math.round(p.y), 2, 1, 0x2a2f4a);
+    }
+  }
+}
+
+/** Three bulb groups so the string twinkles in waves. */
+function makeFairyBulbs(): Graphics[] {
+  const groups = [new Graphics(), new Graphics(), new Graphics()];
+  let k = 0;
+  for (const plane of ["R", "L"] as const) {
+    for (let u = 0.5; u < GRID; u += 1) {
+      const p = fairyAt(plane, u);
+      const c = BULB_COLORS[k % BULB_COLORS.length];
+      const g = groups[k % 3];
+      const x = Math.round(p.x);
+      const y = Math.round(p.y);
+      g.circle(x, y + 3, 6).fill({ color: c, alpha: 0.2 });
+      px(g, x - 1, y + 1, 3, 4, c);
+      px(g, x - 1, y + 1, 1, 1, 0xffffff);
+      k += 1;
+    }
+  }
+  groups.forEach((g) => {
+    g.eventMode = "none";
+  });
+  return groups;
+}
+
+/** Neon sign on the left wall (drawn additively and pulsed in update). */
+function makeNeonSign(): Graphics {
+  const g = new Graphics();
+  const N = (u: number, z: number) => P(0, u, z);
+  g.poly(flat([N(8.72, 83), N(10.15, 83), N(10.15, 59), N(8.72, 59)])).stroke({
+    color: 0xff6fb5,
+    width: 2,
+  });
+  g.poly(
+    flat([
+      N(9.6, 80),
+      N(9.05, 70),
+      N(9.35, 70),
+      N(9.1, 62),
+      N(9.85, 73),
+      N(9.5, 73),
+    ]),
+  ).fill(0x7df3ff);
+  const c = N(9.4, 71);
+  glowDisc(g, c.x, c.y, 28, 0xff6fb5, 0.2);
+  g.eventMode = "none";
+  return g;
+}
+
+function drawPrinter(g: Graphics, gx: number, gy: number) {
+  box(g, gx, gy, 0.9, 0.75, 0, 24, faces(0xcfd6ea));
+  box(g, gx - 0.02, gy - 0.02, 0.94, 0.79, 24, 4, faces(0x9aa3c4));
+  const y1 = gy + 0.75;
+  rectY(g, y1, gx + 0.1, gx + 0.8, 12, 17, 0x242a48, true); // paper slot
+  rectY(g, y1, gx + 0.16, gx + 0.7, 9, 11, 0xf2f0e8); // paper peeking out
+  rectY(g, y1, gx + 0.1, gx + 0.22, 19, 21, 0x62d6a5); // status LED
+  rectY(g, y1, gx + 0.3, gx + 0.46, 19, 21, 0xf6c85f);
+  quad(
+    g,
+    [
+      P(gx + 0.15, gy + 0.2, 28.2),
+      P(gx + 0.6, gy + 0.2, 28.2),
+      P(gx + 0.6, gy + 0.55, 28.2),
+      P(gx + 0.15, gy + 0.55, 28.2),
+    ],
+    0xf8f6ee,
+    false,
+  );
+}
+
+/** Arcade cabinet against the left wall; its screen faces +gx. */
+function drawArcade(g: Graphics, gx: number, gy: number) {
+  const wx = 0.8;
+  const wy = 0.9;
+  box(g, gx, gy, wx, wy, 0, 58, faces(0x6b3fa0));
+  const fx = gx + wx;
+  rectX(g, fx, gy + 0.08, gy + wy - 0.08, 46, 55, 0xf6c85f, true); // marquee
+  const cols = [0xf07878, 0x62d6a5, 0x75a9e8, 0xa58be7];
+  cols.forEach((c, i) =>
+    rectX(g, fx, gy + 0.14 + i * 0.18, gy + 0.2 + i * 0.18, 49, 52, c),
+  );
+  rectX(g, fx, gy + 0.1, gy + wy - 0.1, 22, 43, 0x15183a, true); // bezel
+  box(g, fx, gy + 0.08, 0.22, wy - 0.16, 17, 4, faces(0x3a2a60)); // control deck
+  const s = P(fx + 0.11, gy + 0.25, 21);
+  px(g, Math.round(s.x) - 1, Math.round(s.y) - 6, 2, 6, 0xdfe6f5);
+  px(g, Math.round(s.x) - 3, Math.round(s.y) - 9, 6, 4, 0xf07878);
+  const b = P(fx + 0.11, gy + 0.65, 21);
+  px(g, Math.round(b.x) - 4, Math.round(b.y) - 2, 3, 3, 0x62d6a5);
+  px(g, Math.round(b.x) + 1, Math.round(b.y) - 3, 3, 3, 0xf6c85f);
+}
+
+/** One of two alternating screen frames (tiny space-invaders loop). */
+function makeArcadeFrame(fx: number, gy: number, frame: 0 | 1): Graphics {
+  const g = new Graphics();
+  rectX(g, fx, gy + 0.14, gy + 0.76, 25, 41, 0x1b2a6a);
+  const shift = frame * 0.05;
+  const cols = [0xf07878, 0x62d6a5, 0xf6c85f];
+  for (let r = 0; r < 3; r += 1) {
+    for (let c = 0; c < 4; c += 1) {
+      const u = gy + 0.2 + shift + c * 0.14;
+      rectX(g, fx, u, u + 0.08, 34 - r * 3.5, 36.5 - r * 3.5, cols[r]);
+    }
+  }
+  rectX(
+    g,
+    fx,
+    gy + 0.38 + frame * 0.1,
+    gy + 0.5 + frame * 0.1,
+    26,
+    28,
+    0xf2f0e8,
+  );
+  if (frame) rectX(g, fx, gy + 0.53, gy + 0.55, 29, 32, 0xffffff);
+  g.eventMode = "none";
+  return g;
+}
+
+/** Standing whiteboard on an easel with a bar chart and sticky notes. */
+function drawEasel(g: Graphics, b: Box) {
+  const wx = b.x1 - b.x0;
+  for (const lx of [b.x0 + 0.2, b.x1 - 0.28]) {
+    box(g, lx, b.y0 + 0.3, 0.08, 0.08, 0, 26, faces(0x5a4a64), false);
+  }
+  box(g, b.x0, b.y0 + 0.2, wx, 0.1, 20, 44, faces(0xdfe6f5));
+  const fy = b.y0 + 0.3;
+  rectY(g, fy, b.x0 + 0.08, b.x1 - 0.08, 24, 60, 0xf8f8f2);
+  rectY(g, fy, b.x0 + 0.14, b.x0 + 0.7, 55, 56.5, 0x4a5580); // title scribble
+  const bars: Array<[number, number]> = [
+    [10, 0xf07878],
+    [16, 0x62d6a5],
+    [24, 0x75a9e8],
+    [31, 0xa58be7],
+  ];
+  bars.forEach(([h, c], i) => {
+    const u = b.x0 + 0.16 + i * 0.2;
+    rectY(g, fy, u, u + 0.13, 26, 26 + h, c, true);
+  });
+  rectY(g, fy, b.x1 - 0.42, b.x1 - 0.18, 44, 54, 0xffe08a, true); // sticky notes
+  rectY(g, fy, b.x1 - 0.42, b.x1 - 0.18, 32, 41, 0xff9fb8, true);
+  box(g, b.x0 + 0.1, b.y0 + 0.3, wx - 0.2, 0.15, 20, 2, faces(0xaab3cf)); // marker tray
+  const m = P(b.x0 + 0.4, b.y0 + 0.4, 22);
+  px(g, Math.round(m.x), Math.round(m.y) - 2, 4, 2, 0xf07878);
+  px(g, Math.round(m.x) + 6, Math.round(m.y) - 2, 4, 2, 0x75a9e8);
+}
+
+/** Aquarium on a wooden stand (right edge of the room). Fish + bubbles are animated separately. */
+function drawAquarium(g: Graphics, b: Box) {
+  const wx = b.x1 - b.x0;
+  const wy = b.y1 - b.y0;
+  const wood = 0x6a4a34;
+  box(g, b.x0, b.y0, wx, wy, 0, 16, faces(wood));
+  rectX(g, b.x1, b.y0 + 0.12, b.y1 - 0.12, 3, 13, shade(wood, 1.2), true);
+  rectX(g, b.x1, b.y0 + wy / 2 - 0.04, b.y0 + wy / 2 + 0.04, 7, 10, 0xdfe6f5);
+  const zt = 40;
+  quad(
+    g,
+    [
+      P(b.x0, b.y0, zt),
+      P(b.x1, b.y0, zt),
+      P(b.x1, b.y0, 16),
+      P(b.x0, b.y0, 16),
+    ],
+    0x2a7a96,
+    false,
+  );
+  quad(
+    g,
+    [
+      P(b.x0, b.y0, zt),
+      P(b.x0, b.y1, zt),
+      P(b.x0, b.y1, 16),
+      P(b.x0, b.y0, 16),
+    ],
+    0x2f86a2,
+    false,
+  );
+  rectY(g, b.y1, b.x0, b.x1, 16, zt - 2, 0x6fd0e6, true, 0.5);
+  rectX(g, b.x1, b.y0, b.y1, 16, zt - 2, 0x4fb4cc, true, 0.55);
+  rectX(g, b.x1, b.y0, b.y1, 16, 19, 0xe8d8a0); // sand
+  for (const [u, h, c] of [
+    [0.25, 14, 0x3f9a74],
+    [0.55, 10, 0x62d6a5],
+    [1.05, 16, 0x3f9a74],
+  ] as Array<[number, number, number]>) {
+    rectX(g, b.x1, b.y0 + u, b.y0 + u + 0.09, 19, 19 + h, c);
+  }
+  g.poly(
+    flat([
+      P(b.x0, b.y0, zt),
+      P(b.x1, b.y0, zt),
+      P(b.x1, b.y1, zt),
+      P(b.x0, b.y1, zt),
+    ]),
+  ).stroke({
+    color: 0xdfe6f5,
+    width: 2,
+  });
+}
+
+function makeFish(color: number): Graphics {
+  const g = new Graphics();
+  px(g, -4, -2, 6, 4, color);
+  px(g, 2, -3, 3, 6, shade(color, 0.8));
+  px(g, -3, -1, 1, 1, INK);
+  px(g, -1, -2, 2, 1, shade(color, 1.2));
+  g.eventMode = "none";
+  return g;
+}
+
+function makeBeanbag(color: number): Graphics {
+  const g = new Graphics();
+  g.ellipse(2, 2, 20, 8).fill({ color: 0x0a0d1c, alpha: 0.3 });
+  g.ellipse(0, -8, 18, 12).fill(color).stroke({ color: INK, width: 2 });
+  g.ellipse(-1, -14, 9, 4).fill(shade(color, 0.82));
+  px(g, -12, -14, 5, 2, shade(color, 1.25));
+  g.eventMode = "none";
+  return g;
+}
+
 type StationDef = {
   id: DepartmentId;
   label: string;
@@ -993,6 +1271,11 @@ const OBSTACLES: Rect[] = [
   [10.9, 11.5, 13.3, 12.7], // sofa
   [11.4, 12.7, 12.8, 13.6], // coffee table
   [13.35, 11.3, 13.9, 12.0], // floor lamp
+  [0.0, 4.5, 1.3, 5.8], // arcade cabinet
+  [9.7, 0.0, 10.9, 1.1], // printer
+  [2.9, 9.2, 4.6, 10.4], // whiteboard easel
+  [12.5, 4.4, 13.8, 5.9], // aquarium
+  [9.1, 9.2, 10.5, 10.6], // beanbag
 ];
 
 const COOLER_AT = { gx: 11.4, gy: 0.2 };
@@ -1010,6 +1293,11 @@ const COOLER_BOX: Box = {
 };
 const SOFA_BOX: Box = { x0: 11.0, y0: 11.6, x1: 13.2, y1: 12.55 };
 const TABLE_BOX: Box = { x0: 11.5, y0: 12.8, x1: 12.7, y1: 13.4 };
+const ARCADE_BOX: Box = { x0: 0.1, y0: 4.7, x1: 0.9, y1: 5.6 };
+const PRINTER_BOX: Box = { x0: 9.85, y0: 0.15, x1: 10.75, y1: 0.9 };
+const EASEL_BOX: Box = { x0: 3.1, y0: 9.5, x1: 4.4, y1: 9.95 };
+const AQUA_BOX: Box = { x0: 12.75, y0: 4.5, x1: 13.65, y1: 5.85 };
+const BEAN_BOX: Box = { x0: 9.2, y0: 9.4, x1: 10.4, y1: 10.4 };
 const PROP_BOXES: Box[] = [
   SHELF_BOX,
   RACK_BOX,
@@ -1017,6 +1305,11 @@ const PROP_BOXES: Box[] = [
   COOLER_BOX,
   SOFA_BOX,
   TABLE_BOX,
+  ARCADE_BOX,
+  PRINTER_BOX,
+  EASEL_BOX,
+  AQUA_BOX,
+  BEAN_BOX,
 ];
 
 function isBlocked(x: number, y: number, exempt: GridPt[]) {
@@ -1104,7 +1397,17 @@ function findPath(from: GridPt, to: GridPt): GridPt[] | null {
 /* ------------------------------------------------------------------ */
 /* Speech / thought bubbles                                            */
 /* ------------------------------------------------------------------ */
-type BubbleKind = "talk" | "coffee" | "note" | "book" | "look";
+type BubbleKind =
+  | "talk"
+  | "coffee"
+  | "note"
+  | "book"
+  | "look"
+  | "print"
+  | "game"
+  | "idea"
+  | "fish"
+  | "water";
 
 type Bubble = {
   root: Container;
@@ -1160,6 +1463,36 @@ function setBubble(b: Bubble, kind: BubbleKind | null) {
   } else if (kind === "look") {
     px(g, -1, -14, 3, 8, INK);
     px(g, -1, -4, 3, 3, INK);
+  } else if (kind === "print") {
+    px(g, -5, -14, 10, 12, 0xdfe6f5);
+    px(g, -3, -11, 6, 1, INK);
+    px(g, -3, -8, 6, 1, INK);
+    px(g, -3, -5, 4, 1, INK);
+    px(g, 3, -5, 3, 3, 0x62d6a5);
+  } else if (kind === "game") {
+    px(g, -9, -12, 18, 9, 0x5c6fc0);
+    px(g, -7, -9, 5, 1, INK);
+    px(g, -5, -11, 1, 5, INK);
+    px(g, 3, -10, 2, 2, 0xf07878);
+    px(g, 6, -8, 2, 2, 0x62d6a5);
+  } else if (kind === "idea") {
+    px(g, -4, -15, 8, 8, 0xf6d878);
+    px(g, -2, -8, 4, 3, 0xc9c3b2);
+    px(g, -3, -14, 2, 2, 0xffffff);
+    px(g, -10, -12, 3, 1, 0xe4a93e);
+    px(g, 7, -12, 3, 1, 0xe4a93e);
+    px(g, -1, -17, 2, 1, 0xe4a93e);
+  } else if (kind === "fish") {
+    px(g, -7, -11, 9, 6, 0xf6a14a);
+    px(g, 2, -12, 4, 8, 0xf6a14a);
+    px(g, -6, -10, 1, 1, INK);
+    px(g, -3, -12, 3, 1, 0xf8c47a);
+  } else if (kind === "water") {
+    px(g, -1, -15, 2, 2, 0x75a9e8);
+    px(g, -2, -13, 4, 2, 0x75a9e8);
+    px(g, -3, -11, 6, 5, 0x75a9e8);
+    px(g, -2, -6, 4, 1, 0x75a9e8);
+    px(g, -2, -10, 1, 3, 0xe8f4ff);
   }
 }
 
@@ -1329,7 +1662,7 @@ type Agent = {
 };
 
 const WALK_SPEED = 1.7; // tiles per second
-const MAX_AWAY = 2; // never let more than this many desks sit empty at once
+const MAX_AWAY = 3; // never let more than this many desks sit empty at once
 
 const POINTS_OF_INTEREST: Array<{ kind: BubbleKind; at: GridPt }> = [
   { kind: "note", at: { gx: 8.9, gy: 1.0 } }, // kanban board (right end, clear of the Idea Lab desk)
@@ -1337,6 +1670,11 @@ const POINTS_OF_INTEREST: Array<{ kind: BubbleKind; at: GridPt }> = [
   { kind: "coffee", at: { gx: 10.4, gy: 13.0 } }, // lounge coffee table
   { kind: "book", at: { gx: 1.5, gy: 11.4 } }, // bookshelf
   { kind: "coffee", at: { gx: COOLER_AT.gx + 0.4, gy: COOLER_AT.gy + 1.3 } }, // water cooler
+  { kind: "game", at: { gx: 2.0, gy: 5.0 } }, // arcade cabinet
+  { kind: "print", at: { gx: 10.5, gy: 1.5 } }, // printer
+  { kind: "idea", at: { gx: 3.7, gy: 10.8 } }, // whiteboard easel
+  { kind: "fish", at: { gx: 12.0, gy: 5.0 } }, // aquarium
+  { kind: "water", at: { gx: 3.0, gy: 12.5 } }, // watering the front plant
 ];
 
 /** A free spot next to a colleague's desk where a visitor can stand and chat. */
@@ -1392,7 +1730,7 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
   world.addChild(entities);
 
   // Furniture + decoration, depth-sorted with the workstations
-  const addProp = (g: Graphics, zIndex: number) => {
+  const addProp = (g: Container, zIndex: number) => {
     g.eventMode = "none";
     g.zIndex = zIndex;
     entities.addChild(g);
@@ -1440,6 +1778,97 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
     plant.position.set(p.x, p.y);
     addProp(plant, p.y);
   });
+
+  const printer = new Graphics();
+  drawPrinter(printer, PRINTER_BOX.x0, PRINTER_BOX.y0);
+  addProp(printer, P(PRINTER_BOX.x1, PRINTER_BOX.y1).y);
+
+  const easel = new Graphics();
+  drawEasel(easel, EASEL_BOX);
+  addProp(easel, P(EASEL_BOX.x1, EASEL_BOX.y1).y);
+
+  const bean = makeBeanbag(0xe88a5a);
+  const bc = P(
+    (BEAN_BOX.x0 + BEAN_BOX.x1) / 2,
+    (BEAN_BOX.y0 + BEAN_BOX.y1) / 2,
+  );
+  bean.position.set(bc.x, bc.y);
+  addProp(bean, P(BEAN_BOX.x1, BEAN_BOX.y1).y);
+
+  const arcade = new Container();
+  const arcadeBase = new Graphics();
+  drawArcade(arcadeBase, ARCADE_BOX.x0, ARCADE_BOX.y0);
+  const arcadeA = makeArcadeFrame(ARCADE_BOX.x1, ARCADE_BOX.y0, 0);
+  const arcadeB = makeArcadeFrame(ARCADE_BOX.x1, ARCADE_BOX.y0, 1);
+  arcadeB.visible = false;
+  arcade.addChild(arcadeBase, arcadeA, arcadeB);
+  addProp(arcade, P(ARCADE_BOX.x1, ARCADE_BOX.y1).y);
+
+  const aqua = new Container();
+  const aquaBase = new Graphics();
+  drawAquarium(aquaBase, AQUA_BOX);
+  aqua.addChild(aquaBase);
+  const fish = [0xf6a14a, 0x9ed0ff, 0xf07878].map((c) => {
+    const f = makeFish(c);
+    aqua.addChild(f);
+    return f;
+  });
+  const bubbles = [0, 1, 2].map((i) => {
+    const b = new Graphics();
+    b.circle(0, 0, 1.5).fill({ color: 0xe8f4ff, alpha: 0.8 });
+    b.eventMode = "none";
+    aqua.addChild(b);
+    return {
+      g: b,
+      base: P(AQUA_BOX.x1 - 0.01, AQUA_BOX.y0 + 0.25 + i * 0.4, 18),
+    };
+  });
+  addProp(aqua, P(AQUA_BOX.x1, AQUA_BOX.y1).y);
+
+  // ---- light + atmosphere layers (above everything, never interactive) ----
+  const fairy = makeFairyBulbs();
+  const neon = makeNeonSign();
+  const glow = new Graphics();
+  const glowPulse = new Graphics();
+  [neon, glow, glowPulse].forEach((g) => {
+    g.blendMode = "add";
+    g.eventMode = "none";
+  });
+  const lampPt = P(13.4, 11.6);
+  glowDisc(glow, lampPt.x, lampPt.y - 52, 34, 0xf6d878, 0.24);
+  for (const d of STATIONS) {
+    for (const mxp of [d.x0 + 0.95, d.x0 + d.wx - 0.95]) {
+      const mp = P(mxp, d.y0 + 0.4, 34);
+      glowDisc(glow, mp.x, mp.y, 22, d.color, 0.13);
+    }
+    if (d.id === "ideas") {
+      const dl = P(d.x0 + d.wx / 2 + 0.95, d.y0 + d.wy * 0.75 - 0.1, 24);
+      glowDisc(glow, dl.x, dl.y - 18, 22, 0xf6d878, 0.22);
+    }
+  }
+  const ap = P(ARCADE_BOX.x1, (ARCADE_BOX.y0 + ARCADE_BOX.y1) / 2, 33);
+  glowDisc(glowPulse, ap.x, ap.y, 30, 0x8a7cff, 0.24);
+  const wp = P(AQUA_BOX.x1, (AQUA_BOX.y0 + AQUA_BOX.y1) / 2, 28);
+  glowDisc(glowPulse, wp.x, wp.y, 32, 0x62d6e6, 0.2);
+
+  const moteLayer = new Container();
+  moteLayer.eventMode = "none";
+  const motes = Array.from({ length: 16 }, (_, i) => {
+    const r1 = ((i * 37) % 100) / 100;
+    const r2 = ((i * 61 + 13) % 100) / 100;
+    const at =
+      i % 3 === 0
+        ? P(1 + r1 * 4, 0.6 + r2 * 3, 12)
+        : i % 3 === 1
+          ? P(9.6 + r1 * 4, 0.6 + r2 * 3, 12)
+          : P(0.6 + r1 * 3, 5.6 + r2 * 4, 12);
+    const g = new Graphics();
+    g.rect(0, 0, 2, 2).fill(0xfff6d0);
+    g.eventMode = "none";
+    moteLayer.addChild(g);
+    return { g, bx: at.x, by: at.y, ph: (i * 0.173) % 1 };
+  });
+  world.addChild(...fairy, neon, glow, glowPulse, moteLayer);
 
   const views = new Map<string, StationView>();
   const agents = new Map<string, Agent>();
@@ -1577,7 +2006,7 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
     a.character.body.y = EMPLOYEE_BODY_REST_Y;
     a.state = "seated";
     a.trip = null;
-    a.timer = 9 + rand() * 10;
+    a.timer = 6 + rand() * 8;
   };
 
   /** Pick somewhere to go and start walking. Returns false if nothing is reachable. */
@@ -1608,6 +2037,7 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
         const host = agents.get(trip.guest);
         if (host) host.hosting = a.id;
       }
+      setBubble(a.bubble, null);
       standUp(a);
       return true;
     }
@@ -1667,6 +2097,44 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       activeView.ring.alpha = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(seconds * 4));
     }
 
+    // ---- ambient life: twinkling lights, neon, arcade, fish, dust in the sunbeams ----
+    for (let k = 0; k < fairy.length; k += 1) {
+      fairy[k].alpha = 0.55 + 0.45 * Math.sin(seconds * 2.2 + k * 2.1);
+    }
+    neon.alpha =
+      Math.floor(seconds * 7) % 23 === 0
+        ? 0.4
+        : 0.8 + 0.2 * Math.sin(seconds * 3.1);
+    glowPulse.alpha = 0.75 + 0.25 * Math.sin(seconds * 1.7);
+    const flip = Math.floor(seconds * 2) % 2 === 0;
+    arcadeA.visible = flip;
+    arcadeB.visible = !flip;
+    const tankLen = AQUA_BOX.y1 - AQUA_BOX.y0;
+    fish.forEach((f, i) => {
+      const ph = (seconds * (0.1 + i * 0.045) + i * 0.37) % 2;
+      const t = ph < 1 ? ph : 2 - ph;
+      const fp = P(
+        AQUA_BOX.x1 - 0.01,
+        AQUA_BOX.y0 + 0.2 + t * (tankLen - 0.4),
+        24 + i * 5 + Math.sin(seconds * 1.3 + i) * 1.5,
+      );
+      f.position.set(Math.round(fp.x), Math.round(fp.y));
+      f.scale.x = ph < 1 ? 1 : -1;
+    });
+    bubbles.forEach((b, i) => {
+      const f = (seconds * 0.35 + i * 0.31) % 1;
+      b.g.position.set(Math.round(b.base.x), Math.round(b.base.y - f * 18));
+      b.g.alpha = 1 - f * 0.6;
+    });
+    motes.forEach((m) => {
+      const f = (seconds * 0.08 + m.ph) % 1;
+      m.g.position.set(
+        Math.round(m.bx + Math.sin(seconds * 0.6 + m.ph * 9) * 6),
+        Math.round(m.by - f * 38),
+      );
+      m.g.alpha = Math.sin(f * Math.PI) * 0.7;
+    });
+
     const typingStep = Math.floor(seconds * 6) % 2 === 0;
     const caret = Math.floor(seconds * 2) % 2 === 0;
     const talkFrame = Math.floor(seconds * 3);
@@ -1677,6 +2145,13 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
 
       // ---- state machine ----
       if (a.state === "seated") {
+        // now and then a lightbulb pops up while they think at their desk
+        if (!a.hosting && (bubble.kind === null || bubble.kind === "idea")) {
+          setBubble(
+            bubble,
+            Math.floor(seconds / 3 + a.phase * 5) % 7 === 0 ? "idea" : null,
+          );
+        }
         a.timer -= dt;
         if (a.timer <= 0 && !a.hosting) {
           if (awayCount() >= MAX_AWAY || !startTrip(a))
@@ -1722,10 +2197,24 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       } else {
         character.legL.y = 0;
         character.legR.y = 0;
-        character.armL.y = 0;
-        character.armR.y = 0;
-        // nod while chatting, otherwise stand still
-        const nod = a.trip?.kind === "talk" && talkFrame % 2 === 0;
+        const kind = a.trip?.kind;
+        const fast = Math.floor(seconds * 10) % 2 === 0;
+        // each errand has its own little animation
+        character.armL.y = kind === "game" ? (fast ? -1 : 1) : 0;
+        character.armR.y =
+          kind === "game"
+            ? fast
+              ? 1
+              : -1
+            : kind === "idea"
+              ? typingStep
+                ? -3
+                : -2
+              : kind === "water"
+                ? -2
+                : 0;
+        const nod =
+          (kind === "talk" && talkFrame % 2 === 0) || (kind === "game" && fast);
         character.body.y = EMPLOYEE_BODY_REST_Y + (nod ? -1 : 0);
       }
       character.setTalking(bubble.kind === "talk" && talkFrame % 2 === 0);
