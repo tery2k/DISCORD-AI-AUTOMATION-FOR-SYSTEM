@@ -34,7 +34,7 @@
 .ai-section > summary::-webkit-details-marker { display: none; }
 .ai-section > summary::before { content: "+"; width: 14px; color: #e9b949; font-weight: 800; }
 .ai-section[open] > summary::before { content: "\2212"; }
-.ai-section > summary:focus-visible, .ai-code button:focus-visible { outline: 2px solid #e9b949; outline-offset: 2px; }
+.ai-section > summary:focus-visible, .ai-code-bar button:focus-visible { outline: 2px solid #e9b949; outline-offset: 2px; }
 .ai-section > summary em {
   margin-left: auto; min-width: 22px; padding: 1px 7px; text-align: center;
   font-style: normal; font-size: 12px; background: #343852; color: #c5c9d9;
@@ -46,16 +46,23 @@
 .ai-list li { margin: 0 0 9px; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
 .ai-muted { margin: 0; font-size: 13px; line-height: 1.6; color: #9ba1bf; max-width: 76ch; }
 
-.ai-code { position: relative; }
+.ai-code { border: 1px solid #343852; background: #11142a; }
+.ai-code-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 10px; border-bottom: 1px solid #343852; background: #181c35;
+  font-size: 12px; color: #9ba1bf;
+}
+.ai-code-bar button {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 12px;
+  cursor: pointer; color: #e7e8f0; background: #292d4b; border: 1px solid #424866;
+}
 .ai-code pre {
-  margin: 0; padding: 14px; overflow: auto; max-height: 340px;
-  background: #11142a; border: 1px solid #343852;
-  font: 12.5px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; color: #e7e8f0; tab-size: 2;
+  margin: 0; padding: 14px; max-height: 360px; overflow-y: auto; overflow-x: hidden;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 13px/1.65 ui-monospace, "Cascadia Code", Consolas, monospace; color: #e7e8f0; tab-size: 2;
+  scrollbar-color: #424866 #11142a; scrollbar-width: thin;
 }
-.ai-code button {
-  position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 9px; font-size: 12px; cursor: pointer; color: #e7e8f0; background: #292d4b; border: 1px solid #424866;
-}
+.ai-muted-text { color: #aab0cc; }
 .ai-files { display: flex; flex-wrap: wrap; gap: 8px; }
 .ai-files code { padding: 4px 8px; font: 12px ui-monospace, Consolas, monospace; background: #11142a; border: 1px solid #343852; overflow-wrap: anywhere; }
 

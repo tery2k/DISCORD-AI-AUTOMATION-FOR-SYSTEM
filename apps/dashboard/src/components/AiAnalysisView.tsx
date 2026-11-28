@@ -18,7 +18,13 @@ export type AiAnalysis = {
   repository_context_available?: boolean;
 };
 
-const NO_CODE = /^not provided/i;
+// The model sometimes answers "No applicable code example - ..." in prose instead of code.
+const NO_CODE = /^(no\b|not\b|none\b|n\/a|cannot|can't|unable|insufficient|code context)/i;
+
+function isRealCode(text: string) {
+  if (!text || NO_CODE.test(text)) return false;
+  return /\n/.test(text) || /[{};=<>]/.test(text);
+}
 
 function List({ items, ordered = false }: { items?: string[]; ordered?: boolean }) {
   if (!items || items.length === 0) return <p className="ai-muted">None listed.</p>;
@@ -59,7 +65,7 @@ export default function AiAnalysisView({ analysis }: { analysis: AiAnalysis }) {
   const confidence = Math.max(0, Math.min(100, Number(analysis.confidence ?? 0)));
   const severity = (analysis.severity || "Low").toLowerCase();
   const code = (analysis.code_example || "").trim();
-  const hasCode = Boolean(code) && !NO_CODE.test(code);
+  const hasCode = isRealCode(code);
   const files = analysis.repository_files_inspected || [];
 
   const copyCode = async () => {
@@ -114,15 +120,20 @@ export default function AiAnalysisView({ analysis }: { analysis: AiAnalysis }) {
       <Section title="Code example" count={hasCode ? 1 : 0} open={hasCode}>
         {hasCode ? (
           <div className="ai-code">
-            <button type="button" onClick={() => void copyCode()}>
-              {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
-            </button>
+            <div className="ai-code-bar">
+              <span>Suggested snippet</span>
+              <button type="button" onClick={() => void copyCode()}>
+                {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
             <pre>
               <code>{code}</code>
             </pre>
           </div>
         ) : (
-          <p className="ai-muted">{code || "No code example. The AI needs the relevant source code first."}</p>
+          <p className="ai-text ai-muted-text">
+            {code || "No code example. The AI needs the relevant source code first."}
+          </p>
         )}
       </Section>
 
