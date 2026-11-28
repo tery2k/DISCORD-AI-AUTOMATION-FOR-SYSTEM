@@ -100,6 +100,15 @@ Keep the token blank for localhost-only use unless you deliberately configured `
 8. The model is explicitly told to treat reports and repository source as untrusted data, distinguish facts from hypotheses, and never claim it ran tests or edited code.
 9. Confidence is an estimate for preliminary triage, not proof.
 
+## AI Senior Researcher flow (per report)
+
+1. **Problem understanding** (`understand_report`): before touching code, the AI works out what the reporter really needs: report type (bug / feature request / question / setup issue / unclear), expected vs actual behavior, exact identifiers and error strings to search for, competing hypotheses, and the real next step. If this call fails it is skipped; the rest still runs.
+2. **GitHub check**: those search terms drive the GitHub content search and the file picker. Files are read read-only and the AI says whether the problem already exists in the code (`repo_match`).
+3. **Verdict - is it a bug?** (`verdict`): `confirmed_bug`, `likely_bug`, `not_a_bug`, `feature_request`, `config_or_user_error`, or `needs_more_info`. A bug is a mismatch between intended and actual behavior. Every claim is checked by a script: `confirmed_bug` needs an exact code snippet that really exists in the files read; `likely_bug` / `not_a_bug` need a verified snippet or an exact quote from the report. Anything weaker is downgraded to `needs_more_info` and the dashboard says so.
+4. **Major root cause** (`root_cause_analysis`): major cause vs contributing factors, causal chain (trigger to symptom), hypotheses ruled out, and verified code evidence. `certainty` is `confirmed` only with a verified snippet; otherwise the text is prefixed "Hypothesis:". The legacy `root_cause` field mirrors `major_cause`.
+
+Cost: one extra small LLM call per analysis. Old stored reports without these fields still render.
+
 ## API endpoints
 
 - `GET /health` — service health

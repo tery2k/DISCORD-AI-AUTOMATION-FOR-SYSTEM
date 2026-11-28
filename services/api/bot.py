@@ -21,6 +21,7 @@ from database import (
 )
 from ai_engine import (
     analyze_bug, check_connection, close_ai_client, get_last_error, search_terms_for_report, select_relevant_files,
+    understand_report,
 )
 import github_reader
 import spark_db
@@ -44,19 +45,24 @@ ai_tasks: dict[int, asyncio.Task] = {}
 ai_semaphore = asyncio.Semaphore(2)
 
 
-async def gather_source_files(report_id: int, title: str, body: str, tags: list[str]) -> list[dict[str, str]]:
+async def gather_source_files(report_id: int, title: str, body: str, tags: list[str],
+                              understanding: dict | None = None) -> list[dict[str, str]]:
     """Read-only repo context. Stage 1: the AI picks files from the real repo tree.
     Stage 2: read them. Falls back to keyword matching if the picker returns nothing."""
     if not (settings.github_token and settings.github_repository):
         return []
     try:
         paths = await asyncio.to_thread(github_reader.list_source_paths)
-        picked = await select_relevant_files(title, body, tags, paths)
+        picked = await select_relevant_files(title, body, tags, paths, understanding)
         # Also search file CONTENTS on GitHub (error messages, identifiers) so the "does this problem already
         # exist in our repo?" check is not limited to files whose names look related.
-        content_hits = await asyncio.to_thread(
-            github_reader.search_code_paths, search_terms_for_report(title, body, tags),
-        )
+        # Terms from the stage 1 problem understanding come first: they are the exact identifiers / error strings
+        # the AI expects to find in the code, which beats plain word frequency.
+        terms: list[str] = []
+        for term in [*((understanding or {}).get("search_terms") or []), *search_terms_for_report(title, body, tags)]:
+            if term and term.lower() not in {t.lower() for t in terms}:
+                terms.append(term)
+        content_hits = await asyncio.to_thread(github_reader.search_code_paths, terms)
         merged: list[str] = []
         for path in [*picked[:5], *content_hits, *picked[5:]]:
             if path not in merged:
@@ -95,9 +101,29 @@ def format_ai_notes(result: dict) -> str:
         f"{repo_match.get('status', 'not_checked')} — {repo_match.get('summary', '')}"
         + (f"\n{match_lines}" if match_lines else "")
     )
+    verdict = result.get("verdict") or {}
+    verdict_text = {
+        "confirmed_bug": "BUG (confirmed in code)", "likely_bug": "LIKELY A BUG", "not_a_bug": "NOT A BUG (works as designed)",
+        "feature_request": "NOT A BUG (feature request)", "config_or_user_error": "NOT A BUG (setup / usage issue)",
+        "needs_more_info": "UNCLEAR (needs more info)",
+    }.get(verdict.get("classification"), "UNCLEAR (needs more info)")
+    understanding = result.get("understanding") or {}
+    rca = result.get("root_cause_analysis") or {}
+    chain = "\n".join(f"  {i}. {step}" for i, step in enumerate(rca.get("causal_chain", []), 1))
+    contributing = "\n".join(f"  - {item}" for item in rca.get("contributing_factors", []))
+    researcher = (
+        f"Verdict: {verdict_text}\n"
+        + (f"Why: {verdict['reasoning']}\n" if verdict.get("reasoning") else "")
+        + (f"Problem understanding: {understanding['summary']}\n" if understanding.get("summary") else "")
+        + (f"Next step: {understanding['next_step']}\n" if understanding.get("next_step") else "")
+        + (f"Major cause ({rca.get('certainty', 'hypothesis')}): {rca['major_cause']}\n" if rca.get("major_cause") else "")
+        + (f"Causal chain:\n{chain}\n" if chain else "")
+        + (f"Contributing factors:\n{contributing}\n" if contributing else "")
+    )
     return (
         "PIXEL BUG AGENT — AI-GENERATED PRELIMINARY DIAGNOSIS\n"
         "Review and verify before changing source code.\n\n"
+        f"{researcher}\n"
         f"Category: {result['category']}\n"
         f"AI Suggested Severity: {result['severity']}\n"
         f"Repository match: {match_text}\n"
@@ -119,9 +145,11 @@ async def analyze_and_update_report(report_id: int, title: str, body: str, tags:
     async with ai_semaphore:
         try:
             await asyncio.to_thread(set_ai_state, report_id, "Analyzing", "")
-            source_files = await gather_source_files(report_id, title, body, tags)
+            # Researcher flow: (1) understand the problem, (2) look for it in the repo, (3) verdict + major cause.
+            understanding = await understand_report(title, body, tags)
+            source_files = await gather_source_files(report_id, title, body, tags, understanding)
 
-            result = await analyze_bug(title, body, tags, source_files)
+            result = await analyze_bug(title, body, tags, source_files, understanding)
             if not result:
                 await asyncio.to_thread(
                     set_ai_state, report_id, "Failed",

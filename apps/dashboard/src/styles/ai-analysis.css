@@ -115,3 +115,13 @@
 .ai-match-related_code_only { color: #8fb4ff; }
 .ai-match-no_match { color: #62d6a5; }
 .ai-match-not_checked { color: #9ba1bf; }
+
+.ai-verdict { display: inline-block; padding: 2px 8px; margin-right: 6px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
+.ai-verdict-confirmed_bug { color: #ff6b6b; }
+.ai-verdict-likely_bug { color: #ff9f5a; }
+.ai-verdict-not_a_bug, .ai-verdict-feature_request, .ai-verdict-config_or_user_error { color: #62d6a5; }
+.ai-verdict-needs_more_info { color: #9ba1bf; }
+.ai-certainty { display: inline-block; padding: 2px 8px; margin-right: 6px; font-size: 12px; font-weight: 700; text-transform: uppercase; border: 1px solid currentColor; }
+.ai-certainty-confirmed { color: #ff9f5a; }
+.ai-certainty-probable { color: #e9b949; }
+.ai-certainty-hypothesis { color: #9ba1bf; }

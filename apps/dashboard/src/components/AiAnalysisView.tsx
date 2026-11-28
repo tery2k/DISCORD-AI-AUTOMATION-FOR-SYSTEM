@@ -29,7 +29,48 @@ export type AiRepoMatch = {
   files_checked?: string[];
 };
 
+export type AiEvidence = { path: string; line?: number; snippet?: string; why?: string };
+
+export type AiUnderstanding = {
+  summary?: string;
+  user_goal?: string;
+  report_type?: "bug" | "feature_request" | "question" | "config_or_usage" | "unclear" | string;
+  expected_behavior?: string;
+  actual_behavior?: string;
+  search_terms?: string[];
+  hypotheses?: { idea: string; how_to_check?: string }[];
+  next_step?: string;
+  clarifying_questions?: string[];
+};
+
+export type AiVerdict = {
+  classification?:
+    | "confirmed_bug" | "likely_bug" | "not_a_bug" | "feature_request" | "config_or_user_error" | "needs_more_info" | string;
+  is_bug?: boolean | null;
+  reasoning?: string;
+  expected?: string;
+  actual?: string;
+  code_evidence?: AiEvidence[];
+  report_quote?: string;
+  what_would_change_this?: string[];
+  downgraded?: boolean;
+  checks?: string[];
+};
+
+export type AiRootCause = {
+  major_cause?: string;
+  cause_type?: string;
+  certainty?: "confirmed" | "probable" | "hypothesis" | string;
+  causal_chain?: string[];
+  contributing_factors?: string[];
+  ruled_out?: { hypothesis: string; reason?: string }[];
+  evidence?: AiEvidence[];
+};
+
 export type AiAnalysis = {
+  understanding?: AiUnderstanding;
+  verdict?: AiVerdict;
+  root_cause_analysis?: AiRootCause;
   repo_match?: AiRepoMatch;
   todo_list?: AiTodo[];
   patches?: AiPatch[];
@@ -55,6 +96,44 @@ const MATCH_LABELS: Record<string, string> = {
   no_match: "No match found",
   not_checked: "Not checked",
 };
+
+const VERDICT_LABELS: Record<string, string> = {
+  confirmed_bug: "Bug — confirmed in code",
+  likely_bug: "Likely a bug",
+  not_a_bug: "Not a bug — works as designed",
+  feature_request: "Not a bug — feature request",
+  config_or_user_error: "Not a bug — setup / usage issue",
+  needs_more_info: "Unclear — needs more info",
+};
+
+const REPORT_TYPE_LABELS: Record<string, string> = {
+  bug: "Bug report",
+  feature_request: "Feature request",
+  question: "Question",
+  config_or_usage: "Setup / usage",
+  unclear: "Unclear",
+};
+
+function Evidence({ items }: { items?: AiEvidence[] }) {
+  return (
+    <>
+      {(items || []).map((item, index) => (
+        <div className="ai-code" key={`${item.path}-${index}`}>
+          <div className="ai-code-bar">
+            <span>
+              {item.path}
+              {item.line ? `:${item.line}` : ""}
+            </span>
+          </div>
+          <pre>
+            <code>{item.snippet}</code>
+          </pre>
+          {item.why && <p className="ai-muted">{item.why}</p>}
+        </div>
+      ))}
+    </>
+  );
+}
 
 // The model sometimes answers "No applicable code example - ..." in prose instead of code.
 const NO_CODE = /^(no\b|not\b|none\b|n\/a|cannot|can't|unable|insufficient|code context)/i;
@@ -250,6 +329,70 @@ export default function AiAnalysisView({ analysis, reportId }: { analysis: AiAna
         <p className="ai-confidence-note">{analysis.confidence_explanation}</p>
       )}
 
+      {analysis.verdict && (
+        <Section title="Is this a bug?" count={analysis.verdict.code_evidence?.length ?? 0} open>
+          <p className="ai-text">
+            <span className={`ai-verdict ai-verdict-${analysis.verdict.classification || "needs_more_info"}`}>
+              {VERDICT_LABELS[analysis.verdict.classification || "needs_more_info"] || analysis.verdict.classification}
+            </span>{" "}
+            {analysis.verdict.reasoning}
+          </p>
+          {(analysis.verdict.expected || analysis.verdict.actual) && (
+            <p className="ai-component">
+              <small>Expected vs actual</small>
+              {analysis.verdict.expected || "?"} → {analysis.verdict.actual || "?"}
+            </p>
+          )}
+          <Evidence items={analysis.verdict.code_evidence} />
+          {analysis.verdict.report_quote && (
+            <p className="ai-muted">Report says: “{analysis.verdict.report_quote}”</p>
+          )}
+          {(analysis.verdict.what_would_change_this || []).length > 0 && (
+            <>
+              <p className="ai-muted">What would change this verdict:</p>
+              <List items={analysis.verdict.what_would_change_this} />
+            </>
+          )}
+          {analysis.verdict.downgraded && (
+            <p className="ai-muted">The AI’s first call was downgraded because its evidence could not be verified in the code read.</p>
+          )}
+        </Section>
+      )}
+
+      {analysis.understanding && (analysis.understanding.summary || analysis.understanding.next_step) && (
+        <Section title="Problem understanding" open>
+          {analysis.understanding.summary && <p className="ai-text">{analysis.understanding.summary}</p>}
+          <p className="ai-component">
+            <small>Report type</small>
+            {REPORT_TYPE_LABELS[analysis.understanding.report_type || "unclear"] || analysis.understanding.report_type}
+          </p>
+          {analysis.understanding.user_goal && (
+            <p className="ai-component">
+              <small>What the reporter wants</small>
+              {analysis.understanding.user_goal}
+            </p>
+          )}
+          {analysis.understanding.next_step && (
+            <p className="ai-component">
+              <small>Real next step</small>
+              {analysis.understanding.next_step}
+            </p>
+          )}
+          {(analysis.understanding.hypotheses || []).length > 0 && (
+            <>
+              <p className="ai-muted">Hypotheses the AI set out to check:</p>
+              <List items={(analysis.understanding.hypotheses || []).map((h) => (h.how_to_check ? `${h.idea} — ${h.how_to_check}` : h.idea))} />
+            </>
+          )}
+          {(analysis.understanding.clarifying_questions || []).length > 0 && (
+            <>
+              <p className="ai-muted">Ask the reporter:</p>
+              <List items={analysis.understanding.clarifying_questions} />
+            </>
+          )}
+        </Section>
+      )}
+
       {analysis.repo_match && (
         <Section
           title="Does this problem exist in the repo?"
@@ -298,8 +441,34 @@ export default function AiAnalysisView({ analysis, reportId }: { analysis: AiAna
         </Section>
       )}
 
-      <Section title="Likely cause" open>
-        <p className="ai-text">{analysis.root_cause || "Not confirmed."}</p>
+      <Section title={analysis.root_cause_analysis?.major_cause ? "Major root cause" : "Likely cause"} open>
+        <p className="ai-text">
+          {analysis.root_cause_analysis?.certainty && (
+            <span className={`ai-certainty ai-certainty-${analysis.root_cause_analysis.certainty}`}>
+              {analysis.root_cause_analysis.certainty}
+            </span>
+          )}{" "}
+          {analysis.root_cause || "Not confirmed."}
+        </p>
+        {(analysis.root_cause_analysis?.causal_chain || []).length > 0 && (
+          <>
+            <p className="ai-muted">Causal chain (trigger → symptom):</p>
+            <List items={analysis.root_cause_analysis?.causal_chain} ordered />
+          </>
+        )}
+        {(analysis.root_cause_analysis?.contributing_factors || []).length > 0 && (
+          <>
+            <p className="ai-muted">Contributing factors (not the main cause):</p>
+            <List items={analysis.root_cause_analysis?.contributing_factors} />
+          </>
+        )}
+        {(analysis.root_cause_analysis?.ruled_out || []).length > 0 && (
+          <>
+            <p className="ai-muted">Ruled out:</p>
+            <List items={(analysis.root_cause_analysis?.ruled_out || []).map((r) => (r.reason ? `${r.hypothesis} — ${r.reason}` : r.hypothesis))} />
+          </>
+        )}
+        <Evidence items={analysis.root_cause_analysis?.evidence} />
         <p className="ai-component">
           <small>Affected component</small>
           {analysis.affected_component || "Unknown"}
