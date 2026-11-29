@@ -94,7 +94,7 @@ export default function IsometricWorld({
       await pixi.init({
         width: el.clientWidth || 640,
         height: el.clientHeight || 420,
-        background: "#202640",
+        background: "#14121f",
         antialias: false,
         roundPixels: true,
         resolution: Math.min(window.devicePixelRatio || 1, 2),

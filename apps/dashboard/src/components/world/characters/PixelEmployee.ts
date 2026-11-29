@@ -1,6 +1,9 @@
 import { Container, Graphics, Rectangle } from "pixi.js";
 import type { DepartmentId } from "../officeScene";
 
+/** Screen directions: SW = towards the lower-left of the screen (towards the viewer, desks), etc. */
+export type Direction = "SW" | "SE" | "NE" | "NW";
+
 type HairStyle = "side" | "messy" | "bun" | "cap" | "bob";
 
 type EmployeePalette = {
@@ -76,6 +79,10 @@ export type PixelEmployeeCharacter = {
   setSeated: (seated: boolean) => void;
   /** Mouth open/closed (used while chatting). */
   setTalking: (open: boolean) => void;
+  /** Turn to face one of the four isometric directions (back of the head shows when facing away). */
+  setDirection: (dir: Direction) => void;
+  /** Walk cycle: -1 / 0 / 1 swings legs and arms along the facing axis. */
+  setStride: (step: -1 | 0 | 1) => void;
 };
 
 export const EMPLOYEE_BODY_REST_Y = -FEET_OFFSET;
@@ -87,37 +94,166 @@ const shade = (color: number, factor: number) => {
   return (r << 16) | (g << 8) | b;
 };
 
-type Rect = [x: number, y: number, w: number, h: number, color: number];
+type V = [number, number];
 
-/**
- * Draws rectangles with a crisp 1px INK silhouette: every rect is first painted
- * 1px larger in ink, then all fills go on top, so only the OUTER edge of the whole
- * group is outlined (internal seams keep their colour contrast instead).
- */
-const solid = (g: Graphics, rects: Rect[]) => {
-  for (const [x, y, w, h] of rects)
-    g.rect(x - 1, y - 1, w + 2, h + 2).fill(INK);
-  for (const [x, y, w, h, c] of rects) g.rect(x, y, w, h).fill(c);
+/** Filled polygon with a crisp 1px ink outline (outline sits on pixel centres, so it stays 1px). */
+const facet = (g: Graphics, pts: V[], color: number, outline = true) => {
+  g.poly(pts.flat()).fill(color);
+  if (outline)
+    g.poly(pts.flatMap(([x, y]) => [x + 0.5, y + 0.5])).stroke({
+      color: INK,
+      width: 1,
+    });
 };
 
-const dots = (g: Graphics, rects: Rect[]) => {
-  for (const [x, y, w, h, c] of rects) g.rect(x, y, w, h).fill(c);
+/**
+ * An isometric box (2:1 pixel ratio): `a` = half width of the footprint diamond (keep it even),
+ * `yb` = y of the footprint's centre, `h` = height. The LEFT face is the one that looks at the
+ * viewer (employees face the lower-left, towards their desk), the RIGHT face is the shaded side.
+ */
+const isoBox = (
+  g: Graphics,
+  cx: number,
+  yb: number,
+  a: number,
+  h: number,
+  color: number,
+) => {
+  const s = a / 2;
+  facet(
+    g,
+    [
+      [cx - a, yb - h],
+      [cx, yb + s - h],
+      [cx, yb + s],
+      [cx - a, yb],
+    ],
+    shade(color, 0.96),
+  );
+  facet(
+    g,
+    [
+      [cx, yb + s - h],
+      [cx + a, yb - h],
+      [cx + a, yb],
+      [cx, yb + s],
+    ],
+    shade(color, 0.68),
+  );
+  facet(
+    g,
+    [
+      [cx, yb - s - h],
+      [cx + a, yb - h],
+      [cx, yb + s - h],
+      [cx - a, yb - h],
+    ],
+    shade(color, 1.2),
+  );
+};
+
+/** The top face of a box again, in another colour (hair, hats). */
+const capTop = (
+  g: Graphics,
+  cx: number,
+  yb: number,
+  a: number,
+  h: number,
+  color: number,
+) =>
+  facet(
+    g,
+    [
+      [cx, yb - a / 2 - h],
+      [cx + a, yb - h],
+      [cx, yb + a / 2 - h],
+      [cx - a, yb - h],
+    ],
+    color,
+  );
+
+type Plane = { side: "L" | "R"; cx: number; yb: number; a: number; h: number };
+
+/** A rectangle painted ON a box face: t = pixels along the face, z = pixels down from its top edge. */
+const onFace = (
+  g: Graphics,
+  f: Plane,
+  t0: number,
+  t1: number,
+  z0: number,
+  z1: number,
+  color: number,
+) => {
+  const yTop = (t: number) =>
+    f.side === "L" ? f.yb - f.h + t / 2 : f.yb + f.a / 2 - f.h - t / 2;
+  const x = (t: number) => (f.side === "L" ? f.cx - f.a + t : f.cx + t);
+  g.poly(
+    [
+      [x(t0), yTop(t0) + z0],
+      [x(t1), yTop(t1) + z0],
+      [x(t1), yTop(t1) + z1],
+      [x(t0), yTop(t0) + z1],
+    ]
+      .flat()
+      .map(Math.round),
+  ).fill(color);
 };
 
 type EmployeeOptions = {
-  /** Sitting at a desk: no legs/shadow, and the click area covers only the visible upper body. */
+  /** Sitting at a desk: no legs/shadow, arms reach the keyboard, small click area. */
   seated?: boolean;
+};
+
+// Body blocks (sprite space: feet at y = 30)
+const HEAD = { cx: 0, yb: -2, a: 10, h: 15 };
+const TORSO = { cx: 0, yb: 18, a: 10, h: 16 };
+const plane = (
+  side: "L" | "R",
+  b: { cx: number; yb: number; a: number; h: number },
+): Plane => ({
+  side,
+  ...b,
+});
+
+/** Forward vector on screen, which side is front/back/side, and which axis the arms/legs line up on. */
+const DIRS: Record<
+  Direction,
+  {
+    vx: number;
+    vy: number;
+    front: "L" | "R" | null;
+    back: "L" | "R" | null;
+    axis: "X" | "Y";
+  }
+> = {
+  SW: { vx: -1, vy: 0.5, front: "L", back: null, axis: "X" },
+  SE: { vx: 1, vy: 0.5, front: "R", back: null, axis: "Y" },
+  NE: { vx: 1, vy: -0.5, front: null, back: "L", axis: "X" },
+  NW: { vx: -1, vy: -0.5, front: null, back: "R", axis: "Y" },
+};
+
+/** How far each hairstyle reaches down the front (sideburn), side and back of the head. */
+const HAIR_LEN: Record<
+  HairStyle,
+  { burn: number; side: number; back: number }
+> = {
+  side: { burn: 8, side: 8, back: 11 },
+  messy: { burn: 7, side: 8, back: 11 },
+  bun: { burn: 12, side: 13, back: 13 },
+  cap: { burn: 8, side: 9, back: 9 },
+  bob: { burn: 13, side: 14, back: 14 },
 };
 
 export function createPixelEmployee(
   department: DepartmentId,
   options: EmployeeOptions = {},
 ): PixelEmployeeCharacter {
-  const seated = options.seated === true;
+  let seated = options.seated === true;
+  let dir: Direction = "SW";
+  let stride: -1 | 0 | 1 = 0;
+  let talking = false;
   const p = palettes[department];
-  const skinShade = shade(p.skin, 0.84);
-  const uniformLight = shade(p.uniform, 1.14);
-  const uniformDark = shade(p.uniform, 0.82);
+  const hair = p.hair;
 
   const container = new Container();
   container.label = `${department}-employee`;
@@ -130,294 +266,283 @@ export function createPixelEmployee(
 
   // Contact shadow on the ground (stays put while the body bobs).
   const shadow = new Graphics();
-  shadow.ellipse(0, 1, 13, 5).fill({ color: 0x0b0e1c, alpha: 0.45 });
+  shadow.ellipse(0, 1, 15, 6).fill({ color: 0x2a1608, alpha: 0.4 });
   shadow.visible = !seated;
   container.addChild(shadow);
 
   const body = new Container();
   body.y = EMPLOYEE_BODY_REST_Y;
+  body.sortableChildren = true;
   container.addChild(body);
 
-  // ---- legs: two pieces so they can step alternately (1px-snapped, no rotation = no blur) ----
   const legL = new Graphics();
-  solid(legL, [
-    [-8, 15, 6, 11, PANTS],
-    [-10, 25, 8, 5, 0x2a3050],
-  ]);
-  dots(legL, [[-8, 15, 1, 10, shade(PANTS, 1.18)]]);
   const legR = new Graphics();
-  solid(legR, [
-    [3, 15, 6, 11, shade(PANTS, 0.9)],
-    [3, 25, 8, 5, 0x2a3050],
-  ]);
-  body.addChild(legL, legR);
-  legL.visible = !seated;
-  legR.visible = !seated;
-
-  // ---- torso + head (one Graphics, one silhouette) ----
+  const armL = new Graphics();
+  const armR = new Graphics();
   const sprite = new Graphics();
-  const hair = p.hair;
-  const hairLight = shade(hair, 1.45);
-  const parts: Rect[] = [
-    // torso with sloped shoulders
-    [-8, -4, 16, 1, p.uniform],
-    [-11, -3, 22, 1, p.uniform],
-    [-12, -2, 24, 19, p.uniform],
-    // neck
-    [-3, -7, 6, 4, skinShade],
-    // ears
-    [-10, -15, 2, 4, p.skin],
-    [8, -15, 2, 4, p.skin],
-    // face with softened jaw
-    [-9, -21, 18, 14, p.skin],
-    [-8, -7, 16, 1, p.skin],
-    [-7, -6, 14, 1, skinShade],
-  ];
-
-  // hair + headwear, by style (asymmetric on purpose so flipping reads as turning)
-  switch (p.style) {
-    case "side":
-      parts.push(
-        [-10, -26, 20, 7, hair],
-        [-10, -20, 5, 2, hair],
-        [-10, -19, 2, 6, hair],
-        [8, -19, 2, 5, hair],
-      );
-      break;
-    case "messy":
-      parts.push(
-        [-10, -25, 20, 6, hair],
-        [-8, -28, 3, 3, hair],
-        [-3, -29, 4, 4, hair],
-        [3, -28, 4, 3, hair],
-        [-10, -19, 2, 5, hair],
-        [8, -19, 2, 5, hair],
-      );
-      break;
-    case "bun":
-      parts.push(
-        [-11, -25, 22, 6, hair],
-        [-3, -31, 7, 6, hair],
-        [-11, -19, 3, 14, hair],
-        [8, -19, 3, 14, hair],
-        [-8, -20, 8, 2, hair],
-      );
-      break;
-    case "cap":
-      parts.push(
-        [-10, -26, 20, 7, p.accessory],
-        [-11, -20, 17, 2, shade(p.accessory, 0.8)],
-        [-10, -19, 2, 5, hair],
-        [8, -19, 2, 5, hair],
-      );
-      break;
-    case "bob":
-      parts.push(
-        [-11, -25, 22, 6, hair],
-        [-11, -20, 4, 11, hair],
-        [7, -20, 4, 11, hair],
-        [-8, -20, 12, 2, hair],
-      );
-      break;
-  }
-  solid(sprite, parts);
-
-  // --- uniform detail (no outline) ---
-  dots(sprite, [
-    [-12, -2, 1, 18, uniformLight], // lit left edge
-    [9, -2, 3, 18, uniformDark], // shaded right side
-    [-12, 11, 24, 5, p.accent], // hem band
-    [-4, -4, 8, 3, SHIRT], // collar
-    [-2, -3, 4, 3, skinShade],
-    [-12, 15, 24, 1, shade(p.accent, 0.8)],
-  ]);
-  // lanyard + badge on the chest, in the department colour
-  dots(sprite, [
-    [-5, -3, 1, 9, p.accent],
-    [4, -3, 1, 9, p.accent],
-    [-3, 5, 6, 7, SHIRT],
-    [-3, 5, 6, 2, p.accent],
-    [-2, 8, 4, 1, 0xaab0c8],
-    [-2, 10, 3, 1, 0xaab0c8],
-  ]);
-
-  // --- hair highlights ---
-  if (p.style === "side")
-    dots(sprite, [
-      [-7, -25, 8, 1, hairLight],
-      [-10, -19, 2, 1, hairLight],
-    ]);
-  if (p.style === "messy")
-    dots(sprite, [
-      [-8, -27, 2, 1, hairLight],
-      [-3, -28, 3, 1, hairLight],
-      [-8, -24, 6, 1, hairLight],
-    ]);
-  if (p.style === "bun")
-    dots(sprite, [
-      [-3, -30, 4, 1, shade(hair, 1.5)],
-      [-8, -24, 10, 1, hairLight],
-    ]);
-  if (p.style === "bob")
-    dots(sprite, [
-      [-8, -24, 10, 1, hairLight],
-      [-11, -19, 1, 8, hairLight],
-    ]);
-  if (p.style === "cap") {
-    dots(sprite, [
-      [-4, -24, 8, 1, shade(p.accessory, 1.2)],
-      [-2, -23, 4, 4, shade(p.accessory, 0.78)], // logo patch
-      [-1, -22, 2, 2, INK],
-    ]);
-  }
-
-  // --- department extras ---
-  if (department === "command") {
-    // tie: the boss
-    dots(sprite, [
-      [-1, -3, 3, 3, 0xc94f65],
-      [-1, 0, 3, 9, 0xc94f65],
-      [-1, 9, 3, 1, shade(0xc94f65, 0.7)],
-    ]);
-  } else if (department === "bugs") {
-    // glasses with mint lenses
-    dots(sprite, [
-      [-8, -19, 8, 1, INK],
-      [-8, -14, 8, 1, INK],
-      [-8, -19, 1, 6, INK],
-      [-1, -19, 1, 6, INK],
-      [0, -17, 2, 1, INK],
-      [2, -19, 8, 1, INK],
-      [2, -14, 8, 1, INK],
-      [2, -19, 1, 6, INK],
-      [9, -19, 1, 6, INK],
-    ]);
-    dots(sprite, [
-      [-7, -18, 6, 4, shade(p.accessory, 1.1)],
-      [2 + 1, -18, 6, 4, shade(p.accessory, 1.1)],
-      [-7, -18, 2, 1, 0xffffff],
-      [3, -18, 2, 1, 0xffffff],
-    ]);
-    // hoodie drawstrings
-    dots(sprite, [
-      [-3, -2, 1, 5, 0xf2f0e8],
-      [2, -2, 1, 5, 0xf2f0e8],
-    ]);
-  } else if (department === "ideas") {
-    // pencil behind the ear
-    dots(sprite, [
-      [9, -22, 2, 8, 0xf6d878],
-      [9, -24, 2, 2, 0xe85a5a],
-      [9, -14, 2, 1, 0x8a5a3a],
-    ]);
-  } else if (department === "community") {
-    // headset: band + ear cups + mic boom
-    dots(sprite, [
-      [-11, -27, 22, 2, 0x2a3050],
-      [-12, -21, 3, 8, 0x2a3050],
-      [-12, -19, 3, 4, p.uniform],
-      [9, -21, 3, 8, 0x2a3050],
-      [9, -19, 3, 4, p.uniform],
-      [8, -10, 2, 4, 0x2a3050],
-      [4, -8, 5, 2, 0x2a3050],
-      [3, -9, 2, 3, p.accent],
-    ]);
-  }
-  body.addChild(sprite);
-
-  // ---- arms: sleeve + hand; separate so they can swing / type ----
-  const makeArm = (x: number, side: 1 | -1) => {
-    const arm = new Graphics();
-    solid(arm, [
-      [x, 0, 5, 10, p.uniform],
-      [x, 9, 5, 6, p.skin],
-    ]);
-    dots(arm, [
-      [
-        side === 1 ? x + 3 : x,
-        1,
-        2,
-        8,
-        side === 1 ? uniformDark : uniformLight,
-      ],
-      [x, 9, 5, 1, p.accent],
-    ]);
-    return arm;
-  };
-  const armL = makeArm(-17, -1);
-  const armR = makeArm(12, 1);
-  body.addChild(armL, armR);
-
-  // ---- face (eyes blink in place; mouth opens while chatting) ----
   const face = new Graphics();
-  // brows + nose + blush
-  dots(face, [
-    [-6, -18, 4, 1, hair],
-    [2, -18, 4, 1, hair],
-    [1, -12, 2, 1, skinShade],
-    [-8, -11, 2, 2, 0xe58a86],
-    [6, -11, 2, 2, 0xe58a86],
-  ]);
-  body.addChild(face);
-  if (department === "bugs") {
-    // brows sit above the glasses frame
-    face.clear();
-    dots(face, [
-      [-6, -21, 4, 1, hair],
-      [2, -21, 4, 1, hair],
-      [1, -12, 2, 1, skinShade],
-      [-8, -11, 2, 2, 0xe58a86],
-      [6, -11, 2, 2, 0xe58a86],
-    ]);
-  }
-
-  // Eyes: pivot at their own centre so a blink squashes IN PLACE.
   const eyes = new Graphics();
-  dots(eyes, [
-    [-5, -16, 3, 4, INK],
-    [3, -16, 3, 4, INK],
-    [-5, -16, 1, 1, 0xffffff],
-    [3, -16, 1, 1, 0xffffff],
-  ]);
-  eyes.pivot.set(0, -14);
-  eyes.position.set(0, -14);
-  body.addChild(eyes);
-
   const mouth = new Graphics();
-  body.addChild(mouth);
-  const drawMouth = (open: boolean) => {
+  body.addChild(legL, legR, armL, armR, sprite, face, eyes, mouth);
+
+  const drawMouth = (headF: Plane | null) => {
     mouth.clear();
-    if (open) {
-      dots(mouth, [
-        [-2, -10, 5, 3, MOUTH],
-        [-1, -9, 3, 1, 0xe58a86],
-      ]);
+    mouth.visible = headF !== null;
+    if (!headF) return;
+    if (talking) {
+      onFace(mouth, headF, 4, 7, 10, 13, MOUTH);
+      onFace(mouth, headF, 5, 6, 11, 12, 0xe58a86);
     } else {
-      dots(mouth, [
-        [-2, -9, 4, 1, MOUTH],
-        [-3, -10, 1, 1, MOUTH],
-        [2, -10, 1, 1, MOUTH],
-      ]);
+      onFace(mouth, headF, 4, 7, 11, 12, MOUTH);
     }
   };
-  drawMouth(false);
+
+  /** Redraws every part for the current direction + seated state (only runs when one of them changes). */
+  const rebuild = () => {
+    const d = DIRS[dir];
+    const frontSide = d.front;
+    const backSide = d.back;
+    const sideSide: "L" | "R" = (frontSide ?? backSide) === "L" ? "R" : "L";
+    const headL = plane("L", HEAD);
+    const headR = plane("R", HEAD);
+    const torsoL = plane("L", TORSO);
+    const torsoR = plane("R", TORSO);
+    const headFront = frontSide ? (frontSide === "L" ? headL : headR) : null;
+    const torsoFront = frontSide ? (frontSide === "L" ? torsoL : torsoR) : null;
+    const roleOf = (side: "L" | "R") =>
+      side === frontSide ? "front" : side === backSide ? "back" : "side";
+    const headOf = (side: "L" | "R") => (side === "L" ? headL : headR);
+    const len = HAIR_LEN[p.style];
+
+    [legL, legR, armL, armR, sprite, face, eyes].forEach((g) => g.clear());
+
+    // ---- legs (two blocks side by side along the body's side axis) ----
+    const legOff: Array<[number, number]> =
+      d.axis === "X"
+        ? [
+            [-4, -2],
+            [4, 2],
+          ]
+        : [
+            [-4, 2],
+            [4, -2],
+          ];
+    const makeLeg = (g: Graphics, [ox, oy]: [number, number], tone: number) => {
+      isoBox(g, ox, 29 + oy, 4, 3, 0x2a3050);
+      isoBox(g, ox, 26 + oy, 4, 8, shade(PANTS, tone));
+    };
+    makeLeg(legL, legOff[0], 1);
+    makeLeg(legR, legOff[1], 0.92);
+    legL.visible = !seated;
+    legR.visible = !seated;
+
+    // ---- torso ----
+    isoBox(sprite, TORSO.cx, TORSO.yb, TORSO.a, TORSO.h, p.uniform);
+    onFace(sprite, torsoL, 0, 10, 12, 16, p.accent);
+    onFace(sprite, torsoR, 0, 10, 12, 16, shade(p.accent, 0.68));
+    if (torsoFront) {
+      onFace(sprite, torsoFront, 3, 7, 0, 2, SHIRT); // collar
+      onFace(sprite, torsoFront, 2, 3, 0, 8, p.accent); // lanyard
+      onFace(sprite, torsoFront, 7, 8, 0, 8, p.accent);
+      onFace(sprite, torsoFront, 3, 7, 6, 11, SHIRT); // badge
+      onFace(sprite, torsoFront, 3, 7, 6, 8, p.accent);
+      onFace(sprite, torsoFront, 4, 6, 9, 10, 0xaab0c8);
+      if (department === "command") {
+        onFace(sprite, torsoFront, 4, 6, 0, 11, 0xc94f65); // tie
+      } else if (department === "bugs") {
+        onFace(sprite, torsoFront, 3, 4, 2, 7, 0xf2f0e8); // hoodie strings
+        onFace(sprite, torsoFront, 6, 7, 2, 7, 0xf2f0e8);
+      }
+    } else {
+      // back view: a lanyard strap over the shoulders
+      const tb = backSide === "L" ? torsoL : torsoR;
+      onFace(sprite, tb, 2, 3, 0, 6, p.accent);
+      onFace(sprite, tb, 7, 8, 0, 6, p.accent);
+    }
+
+    // ---- head + hair ----
+    isoBox(sprite, HEAD.cx, HEAD.yb, HEAD.a, HEAD.h, p.skin);
+    const topColor = p.style === "cap" ? p.accessory : hair;
+    capTop(sprite, HEAD.cx, HEAD.yb, HEAD.a, HEAD.h, topColor);
+    (["L", "R"] as const).forEach((side) => {
+      const f = headOf(side);
+      const role = roleOf(side);
+      if (p.style === "cap") {
+        onFace(
+          sprite,
+          f,
+          0,
+          10,
+          0,
+          role === "front" ? 3 : 4,
+          role === "front"
+            ? p.accessory
+            : shade(p.accessory, side === "L" ? 0.96 : 0.68),
+        );
+        if (role !== "front")
+          onFace(
+            sprite,
+            f,
+            0,
+            10,
+            4,
+            len[role === "back" ? "back" : "side"],
+            hair,
+          );
+        return;
+      }
+      if (role === "front") {
+        onFace(sprite, f, 0, 10, 0, 3, hair);
+        if (side === "L") onFace(sprite, f, 0, 2, 3, len.burn, hair);
+        else onFace(sprite, f, 8, 10, 3, len.burn, hair);
+      } else {
+        onFace(
+          sprite,
+          f,
+          0,
+          10,
+          0,
+          role === "back" ? len.back : len.side,
+          hair,
+        );
+      }
+    });
+    // back-of-head vector (for the bun)
+    const bx = -d.vx;
+    const by = -d.vy * 2;
+    if (p.style === "bun") isoBox(sprite, bx * 3, -18 + by, 6, 5, hair);
+    if (p.style === "messy") {
+      isoBox(sprite, -5, -16, 4, 3, hair);
+      isoBox(sprite, 3, -17, 4, 4, hair);
+    }
+    if (p.style === "cap" && frontSide) {
+      const m = frontSide === "L" ? 1 : -1;
+      facet(
+        sprite,
+        [
+          [-10 * m, -17],
+          [0, -12],
+          [-5 * m, -9],
+          [-15 * m, -14],
+        ],
+        shade(p.accessory, 0.8),
+      );
+    }
+    if (department === "ideas") {
+      const f = headOf(sideSide);
+      const t0 = sideSide === "R" ? 6 : 2;
+      onFace(sprite, f, t0, t0 + 2, 5, 11, 0xf6d878); // pencil behind the ear
+      onFace(sprite, f, t0, t0 + 2, 4, 5, 0xe85a5a);
+    } else if (department === "community") {
+      isoBox(sprite, -11, -4, 2, 6, 0x2a3050); // ear cups
+      isoBox(sprite, 11, -4, 2, 6, 0x2a3050);
+      sprite
+        .moveTo(-11, -13)
+        .lineTo(-10, -20)
+        .lineTo(0, -25)
+        .lineTo(10, -20)
+        .lineTo(11, -13)
+        .stroke({ color: 0x2a3050, width: 2 });
+      if (frontSide) {
+        const m = frontSide === "L" ? 1 : -1;
+        sprite.rect(m === 1 ? -12 : 5, -1, 7, 2).fill(0x2a3050); // mic boom
+        sprite.rect(m === 1 ? -7 : 4, -3, 3, 3).fill(p.accent);
+      }
+    }
+
+    // ---- arms hang at the torso's sides; seated they reach forward to the keyboard ----
+    const armOff: Array<[number, number]> =
+      d.axis === "X"
+        ? [
+            [-7, -3],
+            [7, 3],
+          ]
+        : [
+            [-7, 3],
+            [7, -3],
+          ];
+    const reach = seated ? 6 : 0;
+    const makeArm = (g: Graphics, [ox, oy]: [number, number], tone: number) => {
+      const x = ox + d.vx * reach;
+      const y = oy + d.vy * reach * 2 * 0.5 - (seated ? 2 : 0);
+      isoBox(g, x, 15 + y, 4, 4, p.skin);
+      isoBox(g, x, 11 + y, 4, 8, shade(p.uniform, tone));
+    };
+    makeArm(armL, armOff[0], 1);
+    makeArm(armR, armOff[1], 0.9);
+
+    // ---- face (only when facing the viewer) ----
+    face.visible = headFront !== null;
+    eyes.visible = headFront !== null;
+    if (headFront) {
+      onFace(face, headFront, 2, 4, 4, 5, hair); // brows
+      onFace(face, headFront, 6, 8, 4, 5, hair);
+      if (department === "bugs") {
+        onFace(face, headFront, 0, 10, 5, 10, INK);
+        onFace(face, headFront, 1, 5, 6, 9, shade(p.accessory, 1.1));
+        onFace(face, headFront, 5, 9, 6, 9, shade(p.accessory, 1.1));
+      }
+      onFace(eyes, headFront, 2, 4, 6, 9, INK);
+      onFace(eyes, headFront, 6, 8, 6, 9, INK);
+      const ex = frontSide === "L" ? -5 : 5;
+      eyes.pivot.set(ex, -7);
+      eyes.position.set(ex, -7);
+    }
+    drawMouth(headFront);
+
+    // ---- depth order: the arm/leg on the far side goes behind the torso ----
+    const backArm = d.axis === "X" ? armL : armR;
+    const frontArm = d.axis === "X" ? armR : armL;
+    legL.zIndex = 0;
+    legR.zIndex = 0;
+    backArm.zIndex = 1;
+    sprite.zIndex = 2;
+    frontArm.zIndex = 3;
+    face.zIndex = 4;
+    eyes.zIndex = 5;
+    mouth.zIndex = 6;
+  };
+
+  const applyStride = () => {
+    const f = DIRS[dir].vx;
+    legL.x = stride * 2 * f;
+    legR.x = -stride * 2 * f;
+    armL.x = -stride * 2 * f;
+    armR.x = stride * 2 * f;
+  };
+
+  rebuild();
 
   const setSeated = (value: boolean) => {
     shadow.visible = !value;
-    legL.visible = !value;
-    legR.visible = !value;
     container.hitArea = value ? SEATED_HIT : STANDING_HIT;
     legL.y = 0;
     legR.y = 0;
     armL.y = 0;
     armR.y = 0;
+    if (value === seated) return;
+    seated = value;
+    rebuild();
   };
 
-  let talking = false;
   const setTalking = (open: boolean) => {
     if (open === talking) return;
     talking = open;
-    drawMouth(open);
+    const f = DIRS[dir].front;
+    drawMouth(f ? plane(f, HEAD) : null);
+  };
+
+  const setDirection = (next: Direction) => {
+    if (next === dir) return;
+    dir = next;
+    rebuild();
+    applyStride();
+  };
+
+  const setStride = (step: -1 | 0 | 1) => {
+    if (step === stride) return;
+    stride = step;
+    applyStride();
   };
 
   return {
@@ -430,5 +555,7 @@ export function createPixelEmployee(
     eyes,
     setSeated,
     setTalking,
+    setDirection,
+    setStride,
   };
 }

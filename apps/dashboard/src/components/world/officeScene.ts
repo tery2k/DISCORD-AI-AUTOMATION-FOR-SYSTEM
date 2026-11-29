@@ -2,6 +2,7 @@ import { Container, Graphics, Polygon, Text } from "pixi.js";
 import {
   createPixelEmployee,
   EMPLOYEE_BODY_REST_Y,
+  type Direction,
   type PixelEmployeeCharacter,
 } from "./characters/PixelEmployee";
 
@@ -158,22 +159,22 @@ const px = (
 /* ------------------------------------------------------------------ */
 /* Palette (deep indigo room, warm wood desks, mint windows)           */
 /* ------------------------------------------------------------------ */
-const FLOOR_A = 0x2d3463;
-const FLOOR_B = 0x283060;
-const RUG_A = 0x3a4784;
-const RUG_B = 0x35427e;
-const RUG_EDGE = 0x5461a0;
-const WALL_RIGHT = 0x535d8c;
-const WALL_LEFT = 0x444d79;
-const WALL_TRIM = 0x6b77aa;
-const BASEBOARD = 0x2c3358;
+const FLOOR_A = 0xe0b374;
+const FLOOR_B = 0xc88e4a;
+const RUG_A = 0xb8663c;
+const RUG_B = 0xab5c34;
+const RUG_EDGE = 0xd98a52;
+const WALL_RIGHT = 0x34376b;
+const WALL_LEFT = 0x2a2d5a;
+const WALL_TRIM = 0x8a5a33;
+const BASEBOARD = 0x5a3a22;
 const WOOD = 0xdca25c;
 const WOOD_DARK = 0xa86f3a;
 const WALNUT = 0x9a6340;
 const CABINET = 0x6f7899;
 const SCREEN_DARK = 0x1d2240;
-const SKY_TOP = 0xa6e8df;
-const SKY_BOTTOM = 0x74bfcb;
+const SKY_TOP = 0xffe9a8;
+const SKY_BOTTOM = 0xf2b45e;
 
 /* ------------------------------------------------------------------ */
 /* Room shell: floor slab, floor tiles, rug, walls, wall decorations   */
@@ -195,7 +196,7 @@ function drawFloor(g: Graphics) {
     left.x,
     left.y + SLAB_DEPTH,
   ])
-    .fill(0x1b2036)
+    .fill(0x4a2e1a)
     .stroke({ color: INK, width: 2 });
   g.poly([
     bottom.x,
@@ -207,7 +208,7 @@ function drawFloor(g: Graphics) {
     bottom.x,
     bottom.y + SLAB_DEPTH,
   ])
-    .fill(0x12162a)
+    .fill(0x35200f)
     .stroke({ color: INK, width: 2 });
 
   for (let i = 0; i < GRID; i += 1) {
@@ -240,7 +241,7 @@ function drawFloor(g: Graphics) {
     left.x,
     left.y,
   ]).stroke({
-    color: 0x626d8e,
+    color: 0x7a4f2a,
     width: 3,
   });
 }
@@ -265,7 +266,7 @@ function groundShadow(
       P(x0 + 0.05, ey),
     ]),
   ).fill({
-    color: 0x0a0d1c,
+    color: 0x2a1608,
     alpha,
   });
 }
@@ -274,7 +275,7 @@ function groundShadow(
 function drawFloorDecor(g: Graphics) {
   // Window light falling across the floor (same spans as the windows on the walls)
   const shaft = (pts: Pt[]) =>
-    g.poly(flat(pts)).fill({ color: 0xcdf3ee, alpha: 0.055 });
+    g.poly(flat(pts)).fill({ color: 0xffd58a, alpha: 0.17 });
   for (const [a, b] of [
     [1.0, 4.2],
     [9.6, 12.8],
@@ -287,11 +288,11 @@ function drawFloorDecor(g: Graphics) {
   // Lounge rug in the front corner
   const rug = [P(10.6, 11.1), P(13.85, 11.1), P(13.85, 13.85), P(10.6, 13.85)];
   g.poly(flat(rug))
-    .fill({ color: 0x4a3f7a, alpha: 0.55 })
-    .stroke({ color: 0x7a6cc0, width: 2, alpha: 0.7 });
+    .fill({ color: 0x8a4a3a, alpha: 0.6 })
+    .stroke({ color: 0xc9805a, width: 2, alpha: 0.7 });
   g.poly(
     flat([P(10.85, 11.35), P(13.6, 11.35), P(13.6, 13.6), P(10.85, 13.6)]),
-  ).stroke({ color: 0x7a6cc0, width: 1, alpha: 0.4 });
+  ).stroke({ color: 0xc9805a, width: 1, alpha: 0.4 });
 
   // One mat per department: ties each desk to its colour and gives the floor some structure
   for (const d of STATIONS) {
@@ -312,7 +313,7 @@ function drawFloorDecor(g: Graphics) {
     groundShadow(g, d.x0, d.y0, d.x0 + d.wx, d.y0 + d.wy, 0.6, 0.32);
     const seat = seatOf(d);
     g.ellipse(P(seat.gx, seat.gy).x + 4, P(seat.gx, seat.gy).y + 2, 15, 6).fill(
-      { color: 0x0a0d1c, alpha: 0.28 },
+      { color: 0x2a1608, alpha: 0.28 },
     );
   }
   for (const b of PROP_BOXES) groundShadow(g, b.x0, b.y0, b.x1, b.y1, 0.5);
@@ -348,54 +349,91 @@ function wallWindow(
           al = 1,
         ) => rectX(g, 0, u0, u1, z0, z1, c, o, al);
   const mid = (za + zb) / 2;
-  rect(a - 0.12, b + 0.12, za - 3, zb + 3, 0xdfe6f5, true); // frame
+  rect(a - 0.12, b + 0.12, za - 3, zb + 3, 0x8a5a33, true); // frame
   rect(a, b, mid, zb, SKY_TOP);
   rect(a, b, za, mid, SKY_BOTTOM);
+  // blinds over the upper half
+  for (let z = mid + 3; z < zb - 1; z += 5) rect(a, b, z, z + 2, 0xd89a4c);
   // distant roofs
   const w = b - a;
-  rect(a + w * 0.08, a + w * 0.3, za, za + 9, 0x4c8fae);
-  rect(a + w * 0.42, a + w * 0.62, za, za + 14, 0x4c8fae);
-  rect(a + w * 0.7, a + w * 0.92, za, za + 7, 0x4c8fae);
+  rect(a + w * 0.08, a + w * 0.3, za, za + 9, 0xc07a3c);
+  rect(a + w * 0.42, a + w * 0.62, za, za + 14, 0xc07a3c);
+  rect(a + w * 0.7, a + w * 0.92, za, za + 7, 0xc07a3c);
   // a pixel cloud
-  rect(a + w * 0.15, a + w * 0.4, zb - 12, zb - 8, 0xffffff, false, 0.8);
+  rect(a + w * 0.15, a + w * 0.4, zb - 12, zb - 8, 0xfff3c9, false, 0.8);
   // mullions
-  rect((a + b) / 2 - 0.05, (a + b) / 2 + 0.05, za, zb, 0xdfe6f5);
-  rect(a, b, mid - 1.5, mid + 1.5, 0xdfe6f5);
+  rect((a + b) / 2 - 0.05, (a + b) / 2 + 0.05, za, zb, 0x8a5a33);
+  rect(a, b, mid - 1.5, mid + 1.5, 0x8a5a33);
   // sill
-  rect(a - 0.2, b + 0.2, za - 6, za - 2, 0xc2cae0, true);
+  rect(a - 0.2, b + 0.2, za - 6, za - 2, 0x6a4527, true);
 }
 
-function drawKanbanBoard(
+function drawChartBoard(
   g: Graphics,
   a: number,
   b: number,
   za: number,
   zb: number,
 ) {
-  rectY(g, 0, a - 0.1, b + 0.1, za - 2, zb + 2, 0xaab3cf, true); // frame
-  rectY(g, 0, a, b, za, zb, 0xf2f4fa);
-  const cols = 3;
-  const gap = 0.12;
-  const colW = (b - a - gap * (cols + 1)) / cols;
-  const headers = [0xf07878, 0xf6c85f, 0x62d6a5];
-  const notes = [0xffe08a, 0xff9fb8, 0x9ed0ff, 0xa6f0c6, 0xd2b8ff];
-  for (let c = 0; c < cols; c += 1) {
-    const u0 = a + gap + c * (colW + gap);
-    rectY(g, 0, u0, u0 + colW, zb - 7, zb - 2, headers[c]);
-    const count = [3, 2, 3][c];
-    for (let r = 0; r < count; r += 1) {
-      const z1 = zb - 11 - r * 11;
-      rectY(
-        g,
-        0,
-        u0 + 0.05,
-        u0 + colW - 0.05,
-        z1 - 8,
-        z1,
-        notes[(c * 2 + r) % notes.length],
-        true,
-      );
-    }
+  rectY(g, 0, a - 0.1, b + 0.1, za - 2, zb + 2, 0x8a5a33, true); // wood frame
+  rectY(g, 0, a, b, za, zb, 0xece6d4);
+  const w = b - a;
+  // bar chart (left third)
+  const bars = [14, 24, 18, 32];
+  const barColors = [0xe0793c, 0x4f8f5a, 0xe0793c, 0x4f8f5a];
+  bars.forEach((h, k) => {
+    const u0 = a + 0.12 + k * 0.2;
+    rectY(g, 0, u0, u0 + 0.14, za + 5, za + 5 + h, barColors[k]);
+  });
+  rectY(g, 0, a + 0.1, a + 0.95, za + 4, za + 5, 0x6b6a78); // axis
+  // pie (middle): stacked rows form a pixel disc split in three colours
+  const pc = a + w * 0.5;
+  const rows: Array<[number, number]> = [
+    [0.14, 0],
+    [0.26, 1],
+    [0.32, 2],
+    [0.32, 3],
+    [0.26, 4],
+    [0.14, 5],
+  ];
+  const pieColors = [0xd2543c, 0x4f8f5a, 0xe3b04a];
+  rows.forEach(([half, r]) => {
+    const z0 = za + 8 + r * 5;
+    rectY(g, 0, pc - half, pc, z0, z0 + 5, pieColors[r < 3 ? 0 : 1]);
+    rectY(
+      g,
+      0,
+      pc,
+      pc + half,
+      z0,
+      z0 + 5,
+      pieColors[r < 2 ? 2 : r < 4 ? 0 : 1],
+    );
+  });
+  // line chart (right)
+  const lx = a + w * 0.72;
+  const pts = [
+    P(lx, 0, zb - 24),
+    P(lx + 0.18, 0, zb - 14),
+    P(lx + 0.36, 0, zb - 20),
+    P(lx + 0.54, 0, zb - 9),
+    P(lx + 0.72, 0, zb - 14),
+  ];
+  g.moveTo(pts[0].x, pts[0].y);
+  for (let k = 1; k < pts.length; k += 1) g.lineTo(pts[k].x, pts[k].y);
+  g.stroke({ color: 0xd2543c, width: 2 });
+  rectY(g, 0, lx, b - 0.1, za + 4, za + 5, 0x6b6a78);
+  // text lines
+  for (let r = 0; r < 3; r += 1) {
+    rectY(
+      g,
+      0,
+      lx,
+      b - 0.1 - r * 0.08,
+      zb - 32 - r * 4,
+      zb - 31 - r * 4,
+      0x9a98a8,
+    );
   }
 }
 
@@ -436,7 +474,7 @@ function drawBackWalls(g: Graphics) {
 
   // Right wall: window | kanban board | window
   wallWindow(g, "R", 1.0, 4.2, 34, 82);
-  drawKanbanBoard(g, 5.2, 8.6, 32, 80);
+  drawChartBoard(g, 5.2, 8.6, 32, 80);
   wallWindow(g, "R", 9.6, 12.8, 34, 82);
 
   // Left wall: wall screen + window
@@ -455,7 +493,7 @@ function drawBackWalls(g: Graphics) {
 /* ------------------------------------------------------------------ */
 function makePlant(berries: boolean): Graphics {
   const g = new Graphics();
-  g.ellipse(0, 2, 13, 5).fill({ color: 0x0b0e1c, alpha: 0.35 });
+  g.ellipse(0, 2, 13, 5).fill({ color: 0x2a1608, alpha: 0.35 });
   // pot
   g.poly([-9, -14, 9, -14, 7, 0, -7, 0])
     .fill(0xe8e2d4)
@@ -652,7 +690,7 @@ function drawMugAt(
 
 function makeFloorLamp(): Graphics {
   const g = new Graphics();
-  g.ellipse(0, 2, 8, 3).fill({ color: 0x0b0e1c, alpha: 0.35 });
+  g.ellipse(0, 2, 8, 3).fill({ color: 0x2a1608, alpha: 0.35 });
   g.circle(0, -52, 22).fill({ color: 0xf6d878, alpha: 0.1 });
   px(g, -5, -2, 10, 3, 0x2a3050);
   px(g, -1, -44, 3, 42, 0x9298b5);
@@ -1001,7 +1039,7 @@ function makeFish(color: number): Graphics {
 
 function makeBeanbag(color: number): Graphics {
   const g = new Graphics();
-  g.ellipse(2, 2, 20, 8).fill({ color: 0x0a0d1c, alpha: 0.3 });
+  g.ellipse(2, 2, 20, 8).fill({ color: 0x2a1608, alpha: 0.3 });
   g.ellipse(0, -8, 18, 12).fill(color).stroke({ color: INK, width: 2 });
   g.ellipse(-1, -14, 9, 4).fill(shade(color, 0.82));
   px(g, -12, -14, 5, 2, shade(color, 1.25));
@@ -1642,12 +1680,54 @@ function makeStation(
 /* ------------------------------------------------------------------ */
 type Trip = { kind: BubbleKind; at: GridPt; guest?: string };
 
+type StatusBubble = { root: Container; bg: Graphics; text: Text };
+
+const STATUS_TEXT: Record<string, string[]> = {
+  command: ["Analyzing Results", "Coordinating agents"],
+  bugs: ["Fetching web content", "Triaging bug reports"],
+  ideas: ["Analyzing Results", "Drafting ideas"],
+  launch: ["Processing Data", "Preparing release"],
+  community: ["Fetching web content", "Reading Discord"],
+};
+
+function makeStatus(): StatusBubble {
+  const root = new Container();
+  root.position.set(0, -78);
+  root.visible = false;
+  root.eventMode = "none";
+  const bg = new Graphics();
+  const text = new Text({
+    text: "",
+    style: { fontFamily: "system-ui, sans-serif", fontSize: 9, fill: INK },
+  });
+  text.anchor.set(0.5, 1);
+  text.position.set(0, -4);
+  root.addChild(bg, text);
+  return { root, bg, text };
+}
+
+function setStatus(b: StatusBubble, value: string) {
+  b.text.text = value;
+  const w = Math.ceil(b.text.width) + 12;
+  b.bg.clear();
+  b.bg
+    .poly([-4, -2, 4, -2, 0, 4])
+    .fill(0xf2f0e8)
+    .stroke({ color: INK, width: 1 });
+  b.bg
+    .rect(-w / 2, -18, w, 17)
+    .fill(0xf2f0e8)
+    .stroke({ color: INK, width: 1 });
+  b.bg.rect(-3, -3, 6, 3).fill(0xf2f0e8);
+}
+
 type Agent = {
   id: string;
   def: StationDef;
   view: StationView;
   character: PixelEmployeeCharacter;
   bubble: Bubble;
+  status: StatusBubble;
   state: "seated" | "walking" | "acting" | "returning";
   /** seconds until the next state change */
   timer: number;
@@ -1657,7 +1737,7 @@ type Agent = {
   /** id of the colleague currently visiting this desk */
   hosting: string | null;
   walkClock: number;
-  facing: 1 | -1;
+  dir: Direction;
   phase: number;
 };
 
@@ -1841,6 +1921,8 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       const mp = P(mxp, d.y0 + 0.4, 34);
       glowDisc(glow, mp.x, mp.y, 22, d.color, 0.13);
     }
+    const pool = P(d.x0 + d.wx / 2, d.y0 + d.wy / 2, 26);
+    glowDisc(glow, pool.x, pool.y, 40, 0xffb44a, 0.16);
     if (d.id === "ideas") {
       const dl = P(d.x0 + d.wx / 2 + 0.95, d.y0 + d.wy * 0.75 - 0.1, 24);
       glowDisc(glow, dl.x, dl.y - 18, 22, 0xf6d878, 0.22);
@@ -1919,6 +2001,8 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
 
     const bubble = makeBubble();
     character.container.addChild(bubble.root);
+    const status = makeStatus();
+    character.container.addChild(status.root);
 
     const agent: Agent = {
       id: def.id,
@@ -1926,6 +2010,7 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       view,
       character,
       bubble,
+      status,
       state: "seated",
       timer: 3 + index * 2.6 + rand() * 3,
       path: [],
@@ -1933,7 +2018,7 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       trip: null,
       hosting: null,
       walkClock: 0,
-      facing: 1,
+      dir: "SW",
       phase: index * 1.3,
     };
     agents.set(def.id, agent);
@@ -2002,7 +2087,9 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
     a.view.art.addChildAt(a.character.container, 1); // between chair and desk
     a.character.container.position.set(a.view.seatPt.x, a.view.seatPt.y);
     a.character.container.zIndex = 0;
-    a.character.body.scale.x = 1;
+    a.dir = "SW"; // seated people face their desk
+    a.character.setDirection("SW");
+    a.character.setStride(0);
     a.character.body.y = EMPLOYEE_BODY_REST_Y;
     a.state = "seated";
     a.trip = null;
@@ -2068,8 +2155,15 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       const dx = next.gx - a.pos.gx;
       const dy = next.gy - a.pos.gy;
       const dist = Math.hypot(dx, dy);
-      const screenDx = (dx - dy) * HW;
-      if (Math.abs(screenDx) > 0.01) a.facing = screenDx > 0 ? 1 : -1;
+      if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6)
+        a.dir =
+          Math.abs(dx) >= Math.abs(dy)
+            ? dx > 0
+              ? "SE"
+              : "NW"
+            : dy > 0
+              ? "SW"
+              : "NE";
       if (dist <= budget) {
         a.pos = { gx: next.gx, gy: next.gy };
         budget -= dist;
@@ -2174,6 +2268,20 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
         sitDown(a);
       }
 
+      // ---- work status bubble (like the reference): seated, nothing else showing ----
+      const cycle = seconds / 8 + a.phase * 3;
+      const wantStatus =
+        a.state === "seated" &&
+        !a.hosting &&
+        bubble.kind === null &&
+        cycle % 1 < 0.75;
+      if (wantStatus) {
+        const phrases = STATUS_TEXT[a.id] ?? ["Working"];
+        const next = phrases[Math.floor(cycle) % phrases.length];
+        if (a.status.text.text !== next) setStatus(a.status, next);
+      }
+      a.status.root.visible = wantStatus;
+
       // ---- pose ----
       const moving = a.state === "walking" || a.state === "returning";
       if (a.state === "seated") {
@@ -2188,13 +2296,15 @@ export function buildOfficeScene(handlers: SceneHandlers): OfficeScene {
       } else if (moving) {
         a.walkClock += dt;
         const step = Math.floor(a.walkClock * 6) % 2 === 0;
-        character.body.scale.x = a.facing;
+        character.setDirection(a.dir);
+        character.setStride(step ? 1 : -1);
         character.body.y = EMPLOYEE_BODY_REST_Y + (step ? -1 : 0);
         character.legL.y = step ? -2 : 0;
         character.legR.y = step ? 0 : -2;
         character.armL.y = step ? 1 : -1;
         character.armR.y = step ? -1 : 1;
       } else {
+        character.setStride(0);
         character.legL.y = 0;
         character.legR.y = 0;
         const kind = a.trip?.kind;
