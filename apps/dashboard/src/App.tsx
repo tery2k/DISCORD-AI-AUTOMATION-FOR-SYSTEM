@@ -5,6 +5,8 @@ import BugOperations from "./components/BugOperations";
 import SparkOperations from "./components/SparkOperations";
 import DebuggerOperations from "./components/DebuggerOperations";
 import DiscordReports, { type AgencyReporting } from "./components/DiscordReports";
+import EmployeeTasks from "./components/EmployeeTasks";
+import ActivityMonitor from "./components/ActivityMonitor";
 import {
   Activity,
   Bug,
@@ -28,6 +30,7 @@ import {
   Eye,
   EyeOff,
   Send,
+  ListChecks,
 } from "lucide-react";
 import "./App.css";
 import "./styles/isometric-world.css";
@@ -313,7 +316,9 @@ function App() {
   const isBugOperationsView = active === "bugs" || active === "storage";
   const isSparkView = active === "ideas";
   const isDebuggerView = active === "debugger";
-  const isHq = !isBugOperationsView && !isSparkView && !isDebuggerView;
+  const isTasksView = active === "tasks";
+  const isActivityView = active === "activity";
+  const isHq = !isBugOperationsView && !isSparkView && !isDebuggerView && !isTasksView && !isActivityView;
 
   // Keep the office clear of the slim toolbar (and of the HUD dock when it is on).
   const insets = useMemo(
@@ -383,6 +388,12 @@ function App() {
             <span>Command Center</span>
             <ChevronRight size={15} className="nav-arrow" />
           </button>
+          <button className={`nav-item ${active === "activity" ? "active" : ""}`} onClick={() => selectDepartment("activity")}>
+            <Activity size={18} /><span>Activity Monitor</span><ChevronRight size={15} className="nav-arrow" />
+          </button>
+          <button className={`nav-item ${active === "tasks" ? "active" : ""}`} onClick={() => selectDepartment("tasks")}>
+            <ListChecks size={18} /><span>Agent Tasks</span><ChevronRight size={15} className="nav-arrow" />
+          </button>
         </nav>
 
         <div className="sidebar-bottom">
@@ -428,17 +439,15 @@ function App() {
         ) : isSparkView ? (
           <>
             <header className="topbar">
-              <div>
-                <span className="eyebrow">AGENCY MANAGEMENT / INNOVATION</span>
-                <h1>Innovation Lab.</h1>
-              </div>
-              <div className="topbar-status">
-                <span className="online-dot" />
-                LOCAL API
-              </div>
+              <div><span className="eyebrow">AGENCY MANAGEMENT / INNOVATION</span><h1>Innovation Lab.</h1></div>
+              <div className="topbar-status"><span className="online-dot" /> LOCAL API</div>
             </header>
             <SparkOperations />
           </>
+        ) : isTasksView ? (
+          <><header className="topbar"><div><span className="eyebrow">AGENCY MANAGEMENT / ORCHESTRATION</span><h1>Agent Tasks.</h1></div><div className="topbar-status"><span className="online-dot" /> TASK API</div></header><EmployeeTasks /></>
+        ) : isActivityView ? (
+          <><header className="topbar"><div><span className="eyebrow">AGENCY MANAGEMENT / AUDIT TRAIL</span><h1>Activity Monitor.</h1></div><div className="topbar-status"><span className="online-dot" /> LIVE SNAPSHOT</div></header><ActivityMonitor /></>
         ) : (
           <div className={`hq-stage ${hudOn ? "hud-on" : "hud-off"}`}>
             {/* ---- the office: fills the whole stage ---- */}

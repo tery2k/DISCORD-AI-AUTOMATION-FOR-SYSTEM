@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
 import sys
 
 from dotenv import load_dotenv
 
 from pixel_agency.attachments import AttachmentStore
 from pixel_agency.config import Config
-from pixel_agency.db import migrate
+from pixel_agency.db import migrate, transaction, utcnow
 from pixel_agency.events import EventBus
 from pixel_agency.intake import IntakeService
 from pixel_agency.repository import Repository
@@ -40,7 +41,31 @@ async def main() -> None:
         log.info("Database migrated: %s", ", ".join(applied))
 
     repo = Repository(cfg.database_path)
-    bus = EventBus()          # future AI agents: bus.subscribe("report.created", handler)
+    bus = EventBus()
+
+    def record_discord_activity(event_name: str, payload: dict) -> None:
+        report_id = payload.get("report_id")
+        labels = {
+            "report.created": "New Discord bug report received",
+            "report.updated": "Discord bug report updated",
+            "report.deleted": "Discord bug report deleted",
+            "reply.created": "New Discord reply received",
+            "reply.updated": "Discord reply updated",
+            "reply.deleted": "Discord reply deleted",
+            "attachment.added": "Discord attachment added",
+            "attachment.removed": "Discord attachment removed",
+        }
+        summary = labels.get(event_name, f"Discord event: {event_name}")
+        if report_id is not None:
+            summary += f" · Bug #{report_id}"
+        with transaction(cfg.database_path) as conn:
+            conn.execute(
+                "INSERT INTO agency_activity (task_id, employee, activity_type, summary, details_json, created_at) VALUES (NULL,?,?,?,?,?)",
+                ("Discord Bot", event_name.replace(".", "_"), summary,
+                 json.dumps(payload, ensure_ascii=False), utcnow()),
+            )
+
+    bus.subscribe("*", record_discord_activity)
     service = IntakeService(repo, bus)
     store = AttachmentStore(repo, cfg.attachment_path, enabled=cfg.attachment_download,
                             max_bytes=cfg.attachment_max_bytes)

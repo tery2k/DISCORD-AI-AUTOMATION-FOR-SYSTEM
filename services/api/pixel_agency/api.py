@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import hmac
 import os
+import json
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from .attachments import SAFE_INLINE_TYPES
 from .config import Config
-from .db import utcnow
+from .db import connect, transaction, utcnow
+from .llm import chat_completion, LLMError
 from .duplicates import find_similar_reports
 from .repository import Repository
 from .state import RuntimeState
@@ -98,6 +100,134 @@ def create_app(cfg: Config, repo: Repository, state: RuntimeState) -> FastAPI:
             "last_error": state.last_error, "attachment_download": cfg.attachment_download,
             "reports": repo.overview_counts(),
         }
+
+    allowed_employees = {"Echo", "Patch", "Debugger", "Spark", "Orbit", "Pixel"}
+
+    def log_agency_activity(conn, employee: str, activity_type: str, summary: str,
+                            task_id: int | None = None, details: dict | None = None) -> None:
+        conn.execute(
+            "INSERT INTO agency_activity (task_id, employee, activity_type, summary, details_json, created_at) VALUES (?,?,?,?,?,?)",
+            (task_id, employee, activity_type, summary, json.dumps(details or {}, ensure_ascii=False), utcnow()),
+        )
+
+    @api.get("/agency/tasks")
+    def list_agency_tasks(limit: int = Query(100, ge=1, le=500), status: Optional[str] = None,
+                          employee: Optional[str] = None) -> dict:
+        conn = connect(cfg.database_path)
+        try:
+            sql = "SELECT * FROM agency_tasks WHERE 1=1"
+            params: list[object] = []
+            if status:
+                sql += " AND status = ?"; params.append(status)
+            if employee:
+                sql += " AND employee = ?"; params.append(employee)
+            sql += " ORDER BY id DESC LIMIT ?"; params.append(limit)
+            rows = [dict(row) for row in conn.execute(sql, params).fetchall()]
+            return {"items": rows}
+        finally:
+            conn.close()
+
+    @api.post("/agency/tasks", status_code=201)
+    def create_agency_task(payload: dict = Body(...)) -> dict:
+        employee = str(payload.get("employee", "")).strip()
+        title = str(payload.get("title", "")).strip()
+        instructions = str(payload.get("instructions", "")).strip()
+        task_type = str(payload.get("task_type", "analysis")).strip() or "analysis"
+        report_id = payload.get("report_id")
+        if employee not in allowed_employees:
+            raise HTTPException(status_code=422, detail="Unknown employee assignment")
+        if not title or len(title) > 300 or not instructions or len(instructions) > 12000:
+            raise HTTPException(status_code=422, detail="Title and instructions are required (max 300 / 12000 characters)")
+        if report_id is not None:
+            try: report_id = int(report_id)
+            except (TypeError, ValueError): raise HTTPException(status_code=422, detail="report_id must be an integer")
+            if repo.get_report_detail(report_id) is None:
+                raise HTTPException(status_code=404, detail="Linked bug report not found")
+        now = utcnow()
+        with transaction(cfg.database_path) as conn:
+            cur = conn.execute(
+                "INSERT INTO agency_tasks (employee, report_id, task_type, title, instructions, status, created_at, updated_at) VALUES (?,?,?,?,?,'queued',?,?)",
+                (employee, report_id, task_type, title, instructions, now, now),
+            )
+            task_id = cur.lastrowid
+            log_agency_activity(conn, employee, "task_created", f"Task assigned to {employee}: {title}", task_id,
+                                {"task_type": task_type, "report_id": report_id})
+            row = dict(conn.execute("SELECT * FROM agency_tasks WHERE id = ?", (task_id,)).fetchone())
+        return row
+
+    @api.get("/agency/tasks/{task_id}/activity")
+    def agency_task_activity(task_id: int, limit: int = Query(100, ge=1, le=500)) -> dict:
+        conn = connect(cfg.database_path)
+        try:
+            if not conn.execute("SELECT 1 FROM agency_tasks WHERE id = ?", (task_id,)).fetchone():
+                raise HTTPException(status_code=404, detail="Task not found")
+            rows = conn.execute("SELECT * FROM agency_activity WHERE task_id = ? ORDER BY id DESC LIMIT ?", (task_id, limit)).fetchall()
+            return {"items": [dict(row) for row in rows]}
+        finally:
+            conn.close()
+
+    @api.post("/agency/tasks/{task_id}/run")
+    def run_agency_task(task_id: int) -> dict:
+        conn = connect(cfg.database_path)
+        try:
+            row = conn.execute("SELECT * FROM agency_tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Task not found")
+            task = dict(row)
+        finally:
+            conn.close()
+        if task["status"] not in {"queued", "failed"}:
+            raise HTTPException(status_code=409, detail=f"Task cannot run from status '{task['status']}'")
+        base_url = os.getenv("LLM_BASE_URL", "").strip()
+        model = os.getenv("LLM_MODEL", "auto").strip() or "auto"
+        api_key = os.getenv("LLM_API_KEY", "").strip()
+        if not base_url:
+            raise HTTPException(status_code=503, detail="FreeLLM API is not configured. Set LLM_BASE_URL in services/api/.env")
+        now = utcnow()
+        with transaction(cfg.database_path) as conn:
+            claimed = conn.execute(
+                "UPDATE agency_tasks SET status='running', error='', started_at=?, updated_at=? WHERE id=? AND status IN ('queued','failed')",
+                (now, now, task_id),
+            )
+            if claimed.rowcount != 1:
+                raise HTTPException(status_code=409, detail="Task was already claimed by another run")
+            log_agency_activity(conn, task["employee"], "task_started", f"{task['employee']} started: {task['title']}", task_id)
+        agent_briefs = {
+            "Echo": "You are Echo, an intake and coordination analyst. Organize the request, identify missing information, and propose next steps.",
+            "Patch": "You are Patch, a bug intelligence analyst. Analyze symptoms, likely causes, severity, reproduction clues, and safe fix recommendations. Do not claim to modify code.",
+            "Debugger": "You are Debugger, a read-only code investigation analyst. Explain likely investigation paths and evidence needed. Do not claim repository access or code changes unless supplied in the prompt.",
+            "Spark": "You are Spark, a product research analyst. Evaluate ideas for user value, feasibility, impact, complexity, and recommend a priority.",
+            "Orbit": "You are Orbit, a release and planning analyst. Create a practical plan, dependencies, risks, and review checkpoints. Do not deploy or publish anything.",
+            "Pixel": "You are Pixel, the agency coordinator. Triage the request, summarize decisions, and recommend which specialist should handle follow-up work.",
+        }
+        system = agent_briefs[task["employee"]] + " Work only from the information provided. Clearly label assumptions and unknowns. This task is analysis/drafting only: never claim you executed tools, edited files, committed code, sent messages, or deployed changes. Include a concise summary and actionable next steps."
+        user = f"Task: {task['title']}\nTask type: {task['task_type']}\nInstructions / source context:\n{task['instructions']}"
+        try:
+            result = chat_completion(base_url, api_key, model, system, user)
+            completed = utcnow()
+            with transaction(cfg.database_path) as conn:
+                conn.execute("UPDATE agency_tasks SET status='completed', result=?, error='', completed_at=?, updated_at=? WHERE id=?", (result, completed, completed, task_id))
+                log_agency_activity(conn, task["employee"], "task_completed", f"{task['employee']} completed analysis: {task['title']}", task_id, {"model": model})
+            return {"id": task_id, "status": "completed", "result": result}
+        except (LLMError, Exception) as exc:
+            message = str(exc)[:2000]
+            failed = utcnow()
+            with transaction(cfg.database_path) as conn:
+                conn.execute("UPDATE agency_tasks SET status='failed', error=?, updated_at=? WHERE id=?", (message, failed, task_id))
+                log_agency_activity(conn, task["employee"], "task_failed", f"{task['employee']} task failed: {message[:240]}", task_id)
+            raise HTTPException(status_code=502, detail=f"FreeLLM task execution failed: {message}") from exc
+
+    @api.get("/agency/activity")
+    def agency_activity(limit: int = Query(100, ge=1, le=500)) -> dict:
+        conn = connect(cfg.database_path)
+        try:
+            items = [dict(row) for row in conn.execute(
+                "SELECT id, task_id, employee, activity_type, summary, details_json, created_at FROM agency_activity ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()]
+            counts = {row["status"]: row["count"] for row in conn.execute("SELECT status, COUNT(*) AS count FROM agency_tasks GROUP BY status")}
+            return {"items": items, "task_counts": {"total": sum(counts.values()), "queued": counts.get("queued", 0), "running": counts.get("running", 0), "completed": counts.get("completed", 0), "failed": counts.get("failed", 0)}, "integrations": {"discord_connected": state.discord_connected, "llm_configured": bool(os.getenv("LLM_BASE_URL") and os.getenv("LLM_MODEL", "auto")), "github_configured": bool(os.getenv("GITHUB_REPOSITORY") and os.getenv("GITHUB_TOKEN"))}, "generated_at": utcnow()}
+        finally:
+            conn.close()
 
     @api.get("/agency/overview")
     def overview() -> dict:

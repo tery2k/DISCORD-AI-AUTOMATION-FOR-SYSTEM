@@ -65,6 +65,40 @@ class ApiTests(DbTestCase):
         self.assertIn("items", response.json())
         self.assertFalse(response.json()["automatic_merge"])
 
+
+    def test_agency_task_create_activity_and_run_with_llm(self):
+        from unittest.mock import patch
+        payload = {"employee": "Patch", "title": "Analyze login crash", "instructions": "Review the supplied symptoms and recommend next steps."}
+        created = self.client.post("/api/agency/tasks", headers=self.auth, json=payload)
+        self.assertEqual(created.status_code, 201)
+        task = created.json()
+        self.assertEqual(task["status"], "queued")
+        with patch.dict("os.environ", {"LLM_BASE_URL": "https://llm.example/v1", "LLM_MODEL": "test-model", "LLM_API_KEY": ""}), \
+             patch("pixel_agency.api.chat_completion", return_value="Root cause analysis and safe next steps.") as llm:
+            result = self.client.post(f"/api/agency/tasks/{task['id']}/run", headers=self.auth)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["status"], "completed")
+        llm.assert_called_once()
+        items = self.client.get("/api/agency/tasks", headers=self.auth).json()["items"]
+        self.assertEqual(items[0]["result"], "Root cause analysis and safe next steps.")
+        activity = self.client.get(f"/api/agency/tasks/{task['id']}/activity", headers=self.auth).json()["items"]
+        self.assertEqual({item["activity_type"] for item in activity}, {"task_created", "task_started", "task_completed"})
+        feed = self.client.get("/api/agency/activity", headers=self.auth).json()
+        self.assertEqual(feed["task_counts"]["completed"], 1)
+        self.assertGreaterEqual(len(feed["items"]), 3)
+
+    def test_agency_task_rejects_unknown_employee_and_missing_llm(self):
+        from unittest.mock import patch
+        invalid = self.client.post("/api/agency/tasks", headers=self.auth,
+                                   json={"employee": "Sentinel", "title": "Test", "instructions": "Test"})
+        self.assertEqual(invalid.status_code, 422)
+        created = self.client.post("/api/agency/tasks", headers=self.auth,
+                                   json={"employee": "Spark", "title": "Rank ideas", "instructions": "Assess value."})
+        self.assertEqual(created.status_code, 201)
+        with patch.dict("os.environ", {"LLM_BASE_URL": "", "LLM_MODEL": "auto"}):
+            response = self.client.post(f"/api/agency/tasks/{created.json()['id']}/run", headers=self.auth)
+        self.assertEqual(response.status_code, 503)
+
     def test_stored_attachment_is_served_and_unstored_is_404(self):
         att_id = self.repo.get_report_detail(self.rid)["attachments"][0]["id"]
         self.assertEqual(self.client.get(f"/api/attachments/{att_id}/file", headers=self.auth).status_code, 404)

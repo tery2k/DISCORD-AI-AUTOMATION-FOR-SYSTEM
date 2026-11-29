@@ -291,3 +291,16 @@ where a bug or feature lives. It never edits, commits or pushes anything.
 
 API: `GET /api/debugger/status`, `POST /api/debugger/check`, `GET /api/debugger/runs[?report_id=]`,
 `GET /api/debugger/runs/{id}`, `POST /api/debugger/runs` with `{"report_id": 12}` or `{"question": "..."}`.
+
+
+## Agency operations (Activity Monitor + Agent Tasks)
+
+The dashboard includes an Activity Monitor and Agent Tasks workspace. The API persists task assignments and audit events in SQLite using migration `0004_agency_operations.sql`.
+
+- `GET /api/agency/activity` — recent task and Discord intake events plus task counts and integration configuration.
+- `GET /api/agency/tasks` — persisted task queue; optional `status`, `employee`, and `limit` filters.
+- `POST /api/agency/tasks` — create an analysis task for Echo, Patch, Debugger, Spark, Orbit, or Pixel.
+- `GET /api/agency/tasks/{task_id}/activity` — task-specific audit history.
+- `POST /api/agency/tasks/{task_id}/run` — execute an analysis-only task through the configured OpenAI-compatible FreeLLM endpoint (`LLM_BASE_URL`, `LLM_MODEL`, optional `LLM_API_KEY`).
+
+Task execution is deliberately analysis/drafting only. It does not edit repository files, commit code, send Discord messages, or deploy releases. A completed task means the LLM returned an output and it was saved; it does not mean a proposed fix was applied or verified. Integration configuration is not proof of a live worker.
