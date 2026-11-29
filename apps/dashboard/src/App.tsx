@@ -373,27 +373,12 @@ function App() {
         <div className="sidebar-label">HEADQUARTERS</div>
 
         <nav className="navigation">
-          {departments.map((department) => {
-            const DepartmentIcon = department.icon;
-            return (
-              <button
-                key={department.id}
-                className={`nav-item ${active === department.id ? "active" : ""}`}
-                onClick={() => selectDepartment(department.id)}
-              >
-                <DepartmentIcon size={18} />
-                <span>{department.name}</span>
-                <ChevronRight size={15} className="nav-arrow" />
-              </button>
-            );
-          })}
-
           <button
-            className={`nav-item ${active === "storage" ? "active" : ""}`}
-            onClick={() => selectDepartment("storage")}
+            className={`nav-item ${active === "command" ? "active" : ""}`}
+            onClick={() => selectDepartment("command")}
           >
-            <Database size={18} />
-            <span>Database / Storage</span>
+            <Settings size={18} />
+            <span>Command Center</span>
             <ChevronRight size={15} className="nav-arrow" />
           </button>
         </nav>
