@@ -1,0 +1,41 @@
+.rip { margin: 18px 0; padding: 16px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: rgba(8,15,30,.48); }
+.rip-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rip-head span { font-size: 11px; opacity: .62; flex: 1; }
+.rip-head button { display: inline-flex; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: inherit; border-radius: 8px; padding: 6px; cursor: pointer; }
+.rip-head button:disabled { opacity: .5; cursor: default; }
+.rip h4 { margin: 16px 0 8px; font-size: 11px; letter-spacing: .08em; opacity: .62; }
+.rip-muted, .rip-error, .rip-banner { display: flex; align-items: center; gap: 7px; margin: 8px 0; font-size: 12px; line-height: 1.45; }
+.rip-muted { opacity: .62; }
+.rip-error { color: #ff8e8e; }
+.rip-banner { padding: 8px 10px; border-radius: 8px; background: rgba(255,142,142,.12); color: #ffb4b4; }
+.rip-spin { animation: rip-rotate 1s linear infinite; }
+@keyframes rip-rotate { to { transform: rotate(360deg); } }
+.rip ol, .rip ul { list-style: none; margin: 0; padding: 0; }
+.rip-replies { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
+.rip-reply { padding: 9px 11px; border-radius: 9px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); }
+.rip-reply p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rip-reply.deleted { opacity: .55; }
+.rip-reply.deleted p { text-decoration: line-through; }
+.rip-reply-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.rip-reply-head small { opacity: .6; }
+.rip-reply-head a { color: inherit; opacity: .7; display: inline-flex; margin-left: auto; }
+.rip-tag { padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; background: rgba(255,255,255,.12); }
+.rip-tag.danger { background: rgba(255,142,142,.2); color: #ffb4b4; }
+.rip-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px !important; }
+.rip-file { display: flex; flex-direction: column; padding: 5px 9px; border-radius: 8px; background: rgba(233,185,73,.1); border: 1px solid rgba(233,185,73,.25); font-size: 12px; max-width: 100%; }
+.rip-file a { color: #e9b949; overflow-wrap: anywhere; }
+.rip-file small { opacity: .6; font-size: 10px; }
+.rip-file.removed { opacity: .55; text-decoration: line-through; }
+.rip-timeline { display: flex; flex-direction: column; gap: 10px; max-height: 340px; overflow-y: auto; }
+.rip-activity { display: flex; gap: 9px; font-size: 12px; line-height: 1.45; }
+.rip-activity > svg { margin-top: 3px; flex-shrink: 0; opacity: .7; }
+.rip-activity div { display: flex; flex-direction: column; min-width: 0; }
+.rip-activity strong { font-size: 12px; }
+.rip-activity span { opacity: .85; overflow-wrap: anywhere; }
+.rip-activity small { opacity: .55; }
+.rip-activity.success > svg { color: #6fd39a; }
+.rip-activity.danger > svg { color: #ff8e8e; }
+.rip-activity.info > svg { color: #8db8ff; }
+.rip-activity details { margin-top: 3px; }
+.rip-activity summary { cursor: pointer; opacity: .65; font-size: 11px; }
+.rip-activity details p { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid rgba(255,255,255,.14); white-space: pre-wrap; overflow-wrap: anywhere; }

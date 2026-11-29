@@ -21,12 +21,16 @@ import "../styles/bug-management.css";
 import AiAnalysisView, { type AiAnalysis } from "./AiAnalysisView";
 import "../styles/ai-analysis.css";
 import CodeInvestigationCard from "./CodeInvestigationCard";
+import ReportIntakePanel from "./ReportIntakePanel";
+import { attachmentHref, plural } from "./reportIntake";
 
 type BugAttachment = {
-  id?: string;
+  id?: string | number;
   filename?: string;
   url?: string;
   content_type?: string;
+  status?: string;
+  local_url?: string | null;
   [key: string]: unknown;
 };
 
@@ -56,6 +60,12 @@ type BugReport = {
   ai_analysis?: AiAnalysis | null;
   attachments: BugAttachment[];
   tags: string[];
+  // Discord intake (Phase 1) — optional so older backends keep working.
+  report_code?: string;
+  reply_count?: number;
+  attachment_count?: number;
+  is_deleted?: boolean;
+  last_activity_at?: string | null;
 };
 
 type BugApiResponse = { items: BugReport[] };
@@ -489,6 +499,13 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
                         {report.duplicate_of !== null
                           ? ` · Duplicate of #${report.duplicate_of}`
                           : ""}
+                        {report.is_deleted ? " · Deleted on Discord" : ""}
+                        {report.reply_count
+                          ? ` · ${plural(report.reply_count, "reply", "replies")}`
+                          : ""}
+                        {report.attachment_count
+                          ? ` · ${plural(report.attachment_count, "attachment")}`
+                          : ""}
                       </small>
                     </button>
                   </td>
@@ -745,7 +762,7 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
                   {selected.attachments.map((file, index) => (
                     <li key={file.id || file.url || index}>
                       {file.url ? (
-                        <a href={file.url} target="_blank" rel="noreferrer">
+                        <a href={attachmentHref(file, API_BASE) || file.url} target="_blank" rel="noreferrer">
                           {file.filename || `Attachment ${index + 1}`}
                         </a>
                       ) : (
@@ -758,6 +775,12 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
                 <p>No attachments</p>
               )}
             </div>
+            <ReportIntakePanel
+              key={selected.id}
+              reportId={selected.id}
+              apiBase={API_BASE}
+              headers={apiHeaders}
+            />
             {selected.message_url && (
               <a
                 className="bugops-discord-link"

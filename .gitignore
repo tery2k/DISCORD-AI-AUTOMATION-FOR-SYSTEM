@@ -16,3 +16,5 @@ dist/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+# Phase 1 local attachment copies
+services/api/attachments/
