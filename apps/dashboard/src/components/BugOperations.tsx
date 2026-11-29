@@ -13,14 +13,9 @@ import {
   Server,
   ShieldAlert,
   Tags,
-  Send,
-  Sparkles,
 } from "lucide-react";
 import "../styles/bug-operations.css";
 import "../styles/bug-management.css";
-import AiAnalysisView, { type AiAnalysis } from "./AiAnalysisView";
-import "../styles/ai-analysis.css";
-import CodeInvestigationCard from "./CodeInvestigationCard";
 import ReportIntakePanel from "./ReportIntakePanel";
 import { attachmentHref, plural } from "./reportIntake";
 
@@ -57,7 +52,6 @@ type BugReport = {
   ai_status?: string;
   ai_error?: string;
   ai_analyzed_at?: string | null;
-  ai_analysis?: AiAnalysis | null;
   attachments: BugAttachment[];
   tags: string[];
   // Discord intake (Phase 1) — optional so older backends keep working.
@@ -618,133 +612,6 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
                 <small>MESSAGE ID</small>
                 <strong>{selected.discord_message_id}</strong>
               </div>
-            </div>
-
-            <div className="bugops-ai-panel">
-              <div className="bugops-management-title">
-                <strong>
-                  <Sparkles size={15} /> AI Diagnosis
-                </strong>
-                <span
-                  className={`bugops-ai-badge bugops-ai-${(selected.ai_status || "Not started").toLowerCase().replace(/\s+/g, "-")}`}
-                >
-                  {selected.ai_status || "Not started"}
-                </span>
-              </div>
-              {selected.ai_status === "Failed" && (
-                <p className="bugops-ai-error">
-                  {selected.ai_error || "AI diagnosis failed. Check the backend logs."}
-                </p>
-              )}
-              <div className="bugops-ai-actions">
-                <button
-                  type="button"
-                  className="bugops-save-button"
-                  onClick={() => void runDiagnosis()}
-                  disabled={
-                    aiStarting ||
-                    selected.ai_status === "Pending" ||
-                    selected.ai_status === "Analyzing"
-                  }
-                >
-                  {aiStarting ||
-                  selected.ai_status === "Pending" ||
-                  selected.ai_status === "Analyzing" ? (
-                    <LoaderCircle size={15} className="bugops-spin" />
-                  ) : (
-                    <Sparkles size={15} />
-                  )}{" "}
-                  {selected.ai_status === "Completed" ||
-                  selected.ai_status === "Failed"
-                    ? "Run AI Diagnosis again"
-                    : "Run AI Diagnosis"}
-                </button>
-                <button
-                  type="button"
-                  className="bugops-save-button"
-                  onClick={() => void testAiConnection()}
-                >
-                  <Server size={15} /> Test LLM connection
-                </button>
-              </div>
-              {aiTestResult && <p className="bugops-ai-test">{aiTestResult}</p>}
-              {actionError && (
-                <p className="bugops-action-error">
-                  <AlertCircle size={14} /> {actionError}
-                </p>
-              )}
-              {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} reportId={selected.id} />}
-            </div>
-
-            <CodeInvestigationCard reportId={selected.id} aiStatus={selected.ai_status} onOpenDebugger={onOpenDebugger} />
-
-            <div className="bugops-fix-panel">
-              {isFixed(selected) ? (
-                <div className="bugops-fix-done">
-                  <strong>
-                    <CheckCircle2 size={16} /> Fixed and announced in Discord
-                  </strong>
-                  <span>{formatDate(selected.fix_notified_at)}</span>
-                  {selected.fix_note && <p>{selected.fix_note}</p>}
-                </div>
-              ) : !fixOpen ? (
-                <button
-                  className="bugops-fix-open"
-                  type="button"
-                  onClick={() => setFixOpen(true)}
-                >
-                  <CheckCircle2 size={15} /> Mark as Fixed
-                </button>
-              ) : (
-                <div className="bugops-fix-confirm">
-                  <strong>Announce this fix in Discord?</strong>
-                  <p>
-                    This marks the report Resolved and posts a message in the
-                    reporter's thread. A Discord message can't be unsent from
-                    here.
-                  </p>
-                  <label>
-                    <span>What was fixed (optional)</span>
-                    <textarea
-                      value={fixNote}
-                      onChange={(event) => setFixNote(event.target.value)}
-                      rows={3}
-                      maxLength={1000}
-                      placeholder="Example: Login now works on Android. Please update to the latest build."
-                    />
-                  </label>
-                  <div className="bugops-fix-actions">
-                    <button
-                      className="bugops-save-button"
-                      type="button"
-                      onClick={() => void markFixed()}
-                      disabled={fixing}
-                    >
-                      {fixing ? (
-                        <LoaderCircle size={15} className="bugops-spin" />
-                      ) : (
-                        <Send size={15} />
-                      )}{" "}
-                      {fixing
-                        ? "Sending..."
-                        : "Send to Discord & mark Resolved"}
-                    </button>
-                    <button
-                      className="bugops-fix-cancel"
-                      type="button"
-                      onClick={() => setFixOpen(false)}
-                      disabled={fixing}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-              {fixError && (
-                <p className="bugops-action-error">
-                  <AlertCircle size={14} /> {fixError}
-                </p>
-              )}
             </div>
 
             <div className="bugops-detail-block">
