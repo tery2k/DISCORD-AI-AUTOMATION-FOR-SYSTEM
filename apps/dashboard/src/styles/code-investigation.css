@@ -1,0 +1,22 @@
+/* Code Investigation panel: reuses the ai-analysis look (ai-section, ai-code, ai-list) and only adds what is new. */
+.ci-panel { margin-top: 14px; }
+.ci-note { margin: 6px 0 0; }
+.ci-progress { margin-top: 10px; }
+.ci-block { display: block; }
+.ci-summary { margin: 14px 0 0; color: #f1f2f8; }
+.ci-confidence { display: grid; gap: 4px; margin-top: 12px; padding: 11px 12px; border: 1px solid #343852; background: #20243d; }
+.ci-confidence small { display: block; margin-bottom: 5px; color: #9ba1bf; font-size: 11px; }
+.ci-confidence strong { font-size: 18px; }
+.ci-confidence .ai-confidence-note { margin: 6px 0 0; }
+.ci-level-low { color: #ff9f5a; }
+.ci-level-medium { color: #e9b949; }
+.ci-level-high { color: #62d6a5; }
+.ci-tag { display: inline-block; margin: 8px 0 6px; padding: 2px 8px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
+.ci-tag-backed { color: #62d6a5; }
+.ci-tag-hypo { color: #e9b949; }
+.ci-unverified { margin-top: 10px; }
+.ci-meta { margin-top: 12px; }
+.ci-badge.ci-running { background: rgba(255,200,60,.25); }
+.ci-badge.ci-findings { background: rgba(60,200,120,.25); }
+.ci-badge.ci-failed { background: rgba(255,90,90,.25); }
+.ci-badge.ci-insufficient, .ci-badge.ci-no_findings { background: rgba(143,180,255,.25); }

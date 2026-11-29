@@ -54,6 +54,24 @@ Safety rules: no shell, scrubbed environment (no Discord/GitHub/LLM keys reach t
 
 "Verified" has two proof levels: **a failing test now passes** (the baseline was red), or **no regression only** (tests were already green, so nothing proved the bug is fixed). Add a failing test that reproduces the bug to get the stronger kind.
 
+### Debugger — code investigation (read-only)
+
+Open a bug report in the dashboard and the **Code Investigation** panel looks for the code that could cause it. It uses the report (title, description, tags) as its only input and reads your **connected GitHub repository** (`GITHUB_REPOSITORY` / `GITHUB_TOKEN`) through the same allowlisted, secret-redacting reader Patch uses.
+
+1. A cheap check rejects reports with almost no words (fewer than 6): no LLM or GitHub call is made and the panel lists what to ask the reporter for.
+2. Otherwise the model works in steps (search, read, finish, like the generate → execute → feedback loop of the AutoGen pattern above, but with read-only tools). Every search/read is executed here and the real result is fed back. The step budget is `INVESTIGATION_MAX_STEPS`.
+3. The result has: a short summary of the possible cause, up to 4 ranked causes with `path:start-end` line ranges and the quoted code, a confidence score with an explanation, what is uncertain, what extra information is needed, and the files and search terms used.
+
+How it avoids inventing things (enforced by script, not trusted to the model):
+
+- A code location is shown only if the file exists in the repo **and** the quoted snippet is really in it. Line numbers are computed from the file text; the model never supplies them.
+- A cause is labelled **"code verified"** only with at least one verified location. Everything else is shown as **"Hypothesis"**.
+- Confidence is capped: 30 when nothing could be verified, 50 when the investigation did not finish, 85 at most otherwise (nothing is ever executed, so it is never "certain").
+
+It is strictly read-only: it never edits files, generates patches, commits or pushes, and it only ever calls the GitHub reader's list/search/read. It is independent of Patch's analysis (its own `investigation_*` columns), so re-running Patch never erases it. It always reads the connected GitHub branch, not a local clone.
+
+Starts automatically the first time a report is opened (once per report, never retried automatically after a failure; the **Investigate code** / **Investigate again** button always works). Set `INVESTIGATION_AUTO_ON_SELECT=false` for button-only. Missing LLM/GitHub configuration, bad or expired token, 403/rate limits, unknown repo or branch, unreachable GitHub and LLM errors are shown in the panel as a plain message.
+
 ### Spark — idea evaluation
 
 1. Watches your suggestion channel(s) (text or forum channels).
@@ -176,6 +194,8 @@ All backend settings live in `services/api/.env`. **Use placeholders below as a 
 | `SPARK_MIN_SCORE`              | No                                 | Minimum score to send, default `60`                                                                                                                                                      |
 | `SPARK_AUTO_NOTIFY`            | No                                 | `true` = scheduled runs also post to Discord; default `false`                                                                                                                            |
 | `SPARK_GROUP_THRESHOLD`        | No                                 | Similarity threshold for grouping suggestions, default `0.4`                                                                                                                             |
+| `INVESTIGATION_MAX_STEPS`      | No                                 | Search/read steps per Code Investigation, 1–15, default `8`. Uses `LLM_*` and `GITHUB_*` above (no other settings needed)                                                               |
+| `INVESTIGATION_AUTO_ON_SELECT` | No                                 | `true` (default) starts an investigation the first time a report is opened; `false` = button only                                                                                        |
 | `PATCH_VERIFY_ENABLED`         | No                                 | `true` turns on the patch verification loop (default `false`)                                                                                                                            |
 | `PATCH_VERIFY_REPO_PATH`       | If verifying                       | Local git checkout of your app. Used through a temporary worktree, never modified                                                                                                        |
 | `PATCH_VERIFY_COMMAND`         | If verifying                       | Test command, run without a shell from the repo root (e.g. `python -m unittest discover`)                                                                                                |
@@ -201,6 +221,7 @@ When `BUG_API_TOKEN` is set, every `/api/*` route needs `Authorization: Bearer <
 | POST   | `/api/bugs/{id}/fixed`                                       | Mark Resolved and announce in Discord                                                                                                |
 | POST   | `/api/bugs/{id}/duplicate`                                   | Link a duplicate report                                                                                                              |
 | POST   | `/api/bugs/{id}/reanalyze`                                   | Re-run AI analysis (409 if already running)                                                                                          |
+| POST   | `/api/bugs/{id}/investigate`                                 | Start the read-only Code Investigation (404 unknown report, 422 LLM/GitHub not configured, 409 already running). Result is on `GET /api/bugs/{id}` as `investigation` + `investigation_status` / `investigation_error` |
 | POST   | `/api/bugs/{id}/verify`                                      | Run the patch verification loop now (409 if running, 422 if disabled / not configured / no patch)                                    |
 | GET    | `/api/bugs/{id}/patch`                                       | Unified diff as plain text: the tested final diff if verification passed, otherwise the AI's original verified patches (404 if none) |
 | GET    | `/api/repository/files`, `/api/repository/file?path=`        | Allowlisted read-only source browsing                                                                                                |
@@ -215,7 +236,14 @@ cd services/api
 python -m unittest discover -s tests
 ```
 
-Current state: 120 tests, 109 passing. The 11 failures are all in `test_patch_report.py` and come from the unfinished Discord patch-report feature (see below).
+Current state: 184 tests, 173 passing. The 11 failures are all in `test_patch_report.py` and come from the unfinished Discord patch-report feature (see below). The Code Investigation tests are in `tests/test_code_investigation.py` (offline: fake repository, scripted model).
+
+Dashboard helper tests (Node 22.18+ runs TypeScript directly):
+
+```bash
+cd apps/dashboard
+node --test tests/investigation.test.ts tests/ai-employees.test.ts
+```
 
 ## Project structure
 
@@ -227,6 +255,7 @@ ai-office/
 │   ├── database.py             # Bug reports (SQLite)
 │   ├── ai_engine.py            # LLM bug triage
 │   ├── github_reader.py        # Read-only GitHub source context
+│   ├── code_investigator.py    # Debugger: read-only code investigation of one report
 │   ├── bug_service.py          # Bug "Fixed" announcements
 │   ├── patch_reporter.py       # Discord patch reports (in progress)
 │   ├── patch_verifier.py       # Apply patch -> run tests -> AI repair loop -> local git commit
@@ -237,7 +266,7 @@ ai-office/
 ├── apps/dashboard/             # Frontend (Vite + React + PixiJS)
 │   └── src/
 │       ├── App.tsx
-│       ├── components/         # BugOperations, SparkOperations, DiscordReports
+│       ├── components/         # BugOperations, CodeInvestigation, SparkOperations, DiscordReports
 │       │   └── world/          # IsometricWorld, officeScene, PixelEmployee
 │       └── styles/
 ├── docs/                       # Old setup notes, screenshots, legacy copies

@@ -18,12 +18,14 @@ from config import settings
 from database import (
     init_db, save_report, list_reports, get_report, update_report,
     link_duplicate, set_ai_state, save_ai_result, save_verification, reset_stale_verifications,
+    reset_stale_investigations,
     connect as bug_db_connect,
 )
 from ai_engine import (
     analyze_bug, check_connection, close_ai_client, get_last_error, search_terms_for_report, select_relevant_files,
     understand_report, repair_patches, investigate_repo,
 )
+import code_investigator
 import github_reader
 import patch_verifier
 import repo_search
@@ -612,6 +614,7 @@ def ai_status():
         "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
         "max_concurrent_analyses": 2,
         "patch_verification": patch_verifier.readiness(settings),
+        "investigation": {**code_investigator.readiness(), "active": code_investigator.active_count()},
     }
 
 
@@ -666,6 +669,23 @@ async def reanalyze_bug(report_id: int):
     scheduled = schedule_ai_analysis(report_id, item["title"], item.get("description") or "", item.get("tags") or [])
     if not scheduled:
         raise HTTPException(status_code=409, detail="AI analysis is already running for this report.")
+    return {"scheduled": True, "report": get_report(report_id)}
+
+
+@api.post("/api/bugs/{report_id}/investigate")
+async def investigate_bug(report_id: int):
+    """Code Investigation (Debugger): read-only search of the connected GitHub repo for likely causes of this report.
+
+    Never edits, commits or pushes. 404 unknown report, 422 not configured, 409 already running.
+    """
+    item = get_report(report_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Bug report not found")
+    problems = code_investigator.readiness()["problems"]
+    if problems and not code_investigator.report_is_too_thin(item["title"], item.get("description") or ""):
+        raise HTTPException(status_code=422, detail=" ".join(problems))
+    if not code_investigator.schedule(report_id):
+        raise HTTPException(status_code=409, detail="A code investigation is already running for this report.")
     return {"scheduled": True, "report": get_report(report_id)}
 
 
@@ -803,6 +823,7 @@ async def spark_evaluate(notify: bool = False):
 async def lifespan(app: FastAPI):
     init_db()
     reset_stale_verifications()
+    reset_stale_investigations()
     spark_db.init_db()
     bot_task = asyncio.create_task(bot.start(settings.discord_bot_token))
     spark_task = asyncio.create_task(spark_service.schedule_loop(send_spark_embed))
@@ -815,7 +836,7 @@ async def lifespan(app: FastAPI):
         await bot_task
     except asyncio.CancelledError:
         pass
-    pending = [*ai_tasks.values(), *verify_tasks.values()]
+    pending = [*ai_tasks.values(), *verify_tasks.values(), *code_investigator.tasks.values()]
     for task in pending:
         task.cancel()
     if pending:

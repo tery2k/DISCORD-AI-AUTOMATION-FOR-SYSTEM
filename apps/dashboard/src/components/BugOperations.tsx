@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -19,6 +19,8 @@ import {
 import "../styles/bug-operations.css";
 import "../styles/bug-management.css";
 import AiAnalysisView, { type AiAnalysis } from "./AiAnalysisView";
+import CodeInvestigation from "./CodeInvestigation";
+import { shouldAutoStart, type InvestigationReadiness, type InvestigationResult } from "./investigation";
 import "../styles/ai-analysis.css";
 
 type BugAttachment = {
@@ -53,6 +55,9 @@ type BugReport = {
   ai_error?: string;
   ai_analyzed_at?: string | null;
   ai_analysis?: AiAnalysis | null;
+  investigation_status?: string;
+  investigation_error?: string;
+  investigation?: InvestigationResult | null;
   attachments: BugAttachment[];
   tags: string[];
 };
@@ -118,6 +123,10 @@ export default function BugOperations({ view }: Props) {
   const [fixError, setFixError] = useState("");
   const [aiStarting, setAiStarting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState("");
+  const [investigating, setInvestigating] = useState(false);
+  const [investigationError, setInvestigationError] = useState("");
+  const [investigationReadiness, setInvestigationReadiness] = useState<InvestigationReadiness | null>(null);
+  const autoInvestigated = useRef<Set<number>>(new Set());
 
   const loadReports = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
@@ -155,6 +164,7 @@ export default function BugOperations({ view }: Props) {
     setActionError("");
     setFixNote("");
     setFixError("");
+    setInvestigationError("");
   }, [selected?.id]);
 
   const openReport = (report: BugReport, withFix = false) => {
@@ -224,6 +234,74 @@ export default function BugOperations({ view }: Props) {
       setAiStarting(false);
     }
   };
+
+  const runInvestigation = useCallback(async (reportId: number) => {
+    setInvestigating(true);
+    setInvestigationError("");
+    try {
+      const response = await fetch(`${API_BASE}/api/bugs/${reportId}/investigate`, {
+        method: "POST",
+        headers: apiHeaders(),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const data = (await response.json()) as { report: BugReport };
+      setSelected((current) => (current?.id === reportId ? data.report : current));
+      setReports((current) => current.map((item) => (item.id === reportId ? data.report : item)));
+    } catch (err) {
+      setInvestigationError(err instanceof Error ? err.message : "Could not start the code investigation.");
+    } finally {
+      setInvestigating(false);
+    }
+  }, []);
+
+  // Whether the backend can investigate (LLM + GitHub configured) and whether to start on selection.
+  useEffect(() => {
+    if (!selected?.id) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/ai/status`, { headers: apiHeaders() });
+        if (!response.ok) return;
+        const data = (await response.json()) as { investigation?: InvestigationReadiness };
+        if (!cancelled && data.investigation) setInvestigationReadiness(data.investigation);
+      } catch {
+        /* the panel still works through its button */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selected?.id]);
+
+  // Selecting a report starts its investigation once (never again after a failure; the button re-runs it).
+  useEffect(() => {
+    const id = selected?.id;
+    if (!id) return;
+    const alreadyTried = autoInvestigated.current.has(id);
+    if (shouldAutoStart({ status: selected?.investigation_status, readiness: investigationReadiness, alreadyTried })) {
+      autoInvestigated.current.add(id);
+      void runInvestigation(id);
+    }
+  }, [selected?.id, selected?.investigation_status, investigationReadiness, runInvestigation]);
+
+  // While an investigation runs, poll that one report until it finishes.
+  useEffect(() => {
+    const id = selected?.id;
+    if (!id || selected?.investigation_status !== "Running") return;
+    const timer = window.setInterval(async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/bugs/${id}`, { headers: apiHeaders() });
+        if (!response.ok) return;
+        const fresh = (await response.json()) as BugReport;
+        if (fresh.investigation_status === "Running") return;
+        setSelected((current) => (current?.id === id ? fresh : current));
+        setReports((current) => current.map((item) => (item.id === id ? fresh : item)));
+      } catch {
+        /* keep polling */
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [selected?.id, selected?.investigation_status]);
 
   const testAiConnection = async () => {
     setAiTestResult("Testing LLM connection...");
@@ -657,6 +735,16 @@ export default function BugOperations({ view }: Props) {
               )}
               {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} reportId={selected.id} />}
             </div>
+
+            <CodeInvestigation
+              status={selected.investigation_status}
+              error={selected.investigation_error}
+              result={selected.investigation}
+              readiness={investigationReadiness}
+              starting={investigating}
+              actionError={investigationError}
+              onRun={() => void runInvestigation(selected.id)}
+            />
 
             <div className="bugops-fix-panel">
               {isFixed(selected) ? (
