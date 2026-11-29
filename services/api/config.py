@@ -44,11 +44,9 @@ class Settings:
     research_max_steps: int = int(os.getenv("RESEARCH_MAX_STEPS", "6"))
     # Local git clone to search with `git grep` (best). Empty = PATCH_VERIFY_REPO_PATH, else GitHub code search.
     research_repo_path: str = os.getenv("RESEARCH_REPO_PATH", "").strip()
-    # Code Investigation (Debugger): read-only look at the connected GitHub repo for likely causes of ONE bug report.
-    investigation_max_steps: int = int(os.getenv("INVESTIGATION_MAX_STEPS", "8"))
-    # Start an investigation automatically the first time a report is opened in the dashboard (once per report).
-    investigation_auto_on_select: bool = os.getenv("INVESTIGATION_AUTO_ON_SELECT", "true").strip().lower() in ("1", "true", "yes", "on")
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "120"))
+    # After Patch finishes analysing a report, the Debugger automatically starts its read-only code investigation.
+    debugger_auto_run: bool = os.getenv("DEBUGGER_AUTO_RUN", "true").strip().lower() in ("1", "true", "yes", "on")
     ai_auto_analyze: bool = os.getenv("AI_AUTO_ANALYZE", "true").strip().lower() in ("1", "true", "yes", "on")
     github_repository: str = os.getenv("GITHUB_REPOSITORY", "").strip().strip("/")
     github_branch: str = os.getenv("GITHUB_BRANCH", "main").strip() or "main"
@@ -88,8 +86,6 @@ class Settings:
             raise RuntimeError("GITHUB_REPOSITORY must use owner/repository format.")
         if not (1 <= self.research_max_steps <= 12):
             raise RuntimeError("RESEARCH_MAX_STEPS must be between 1 and 12.")
-        if not (1 <= self.investigation_max_steps <= 15):
-            raise RuntimeError("INVESTIGATION_MAX_STEPS must be between 1 and 15.")
         if not (1 <= self.patch_verify_max_rounds <= 10):
             raise RuntimeError("PATCH_VERIFY_MAX_ROUNDS must be between 1 and 10.")
         if self.patch_verify_timeout <= 0:

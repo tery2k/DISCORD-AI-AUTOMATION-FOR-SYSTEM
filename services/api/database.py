@@ -10,7 +10,6 @@ DB_PATH = Path(__file__).resolve().parent / "bug_reports.sqlite3"
 STATUSES = {"New", "Reviewing", "In Progress", "Resolved"}
 SEVERITIES = {"Untriaged", "Low", "Medium", "High", "Critical"}
 AI_STATUSES = {"Not started", "Pending", "Analyzing", "Completed", "Failed"}
-INVESTIGATION_STATUSES = {"Not started", "Running", "Completed", "Failed"}
 
 
 def now_iso():
@@ -74,11 +73,6 @@ def init_db():
             "fix_notified_at": "TEXT",
             "fix_channel_id": "TEXT",
             "fix_message_id": "TEXT",
-            # Code Investigation (Debugger). Separate from the Patch analysis, which rewrites ai_result_json.
-            "investigation_status": "TEXT NOT NULL DEFAULT 'Not started'",
-            "investigation_error": "TEXT NOT NULL DEFAULT ''",
-            "investigation_at": "TEXT",
-            "investigation_json": "TEXT NOT NULL DEFAULT ''",
         }
         for column, definition in migrations.items():
             if column not in existing:
@@ -178,15 +172,8 @@ def row_to_dict(row):
         item["ai_analysis"] = json.loads(raw_result) if raw_result else None
     except (TypeError, json.JSONDecodeError):
         item["ai_analysis"] = None
-    raw_investigation = item.pop("investigation_json", "") or ""
-    try:
-        item["investigation"] = json.loads(raw_investigation) if raw_investigation else None
-    except (TypeError, json.JSONDecodeError):
-        item["investigation"] = None
     item.setdefault("ai_status", "Not started")
     item.setdefault("ai_error", "")
-    item.setdefault("investigation_status", "Not started")
-    item.setdefault("investigation_error", "")
     return item
 
 
@@ -267,40 +254,6 @@ def save_ai_result(report_id: int, result: dict, notes: str):
             WHERE id = ?
         """, (now_iso(), json.dumps(result, ensure_ascii=False), notes[:20000], now_iso(), report_id))
     return get_report(report_id)
-
-
-def set_investigation_state(report_id: int, status: str, error: str = ""):
-    """Move a report's code investigation to Running / Failed (Completed goes through save_investigation)."""
-    if status not in INVESTIGATION_STATUSES:
-        raise ValueError("Invalid investigation status.")
-    with connect() as db:
-        db.execute(
-            "UPDATE bug_reports SET investigation_status = ?, investigation_error = ? WHERE id = ?",
-            (status, error[:1000], report_id),
-        )
-    return get_report(report_id)
-
-
-def save_investigation(report_id: int, result: dict):
-    """Store a finished investigation. Touches ONLY the investigation_* columns: the report, notes and AI analysis stay as they were."""
-    with connect() as db:
-        db.execute(
-            "UPDATE bug_reports SET investigation_status = 'Completed', investigation_error = '', "
-            "investigation_at = ?, investigation_json = ? WHERE id = ?",
-            (now_iso(), json.dumps(result, ensure_ascii=False), report_id),
-        )
-    return get_report(report_id)
-
-
-def reset_stale_investigations() -> int:
-    """After a restart no investigation task is alive: a leftover 'Running' would block the button forever."""
-    with connect() as db:
-        cursor = db.execute(
-            "UPDATE bug_reports SET investigation_status = 'Failed', "
-            "investigation_error = 'The service restarted while this investigation was running. Run it again.' "
-            "WHERE investigation_status = 'Running'"
-        )
-        return cursor.rowcount
 
 
 def save_verification(report_id: int, verification: dict, notes_block: str = "", merge_notes=None):

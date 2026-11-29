@@ -18,14 +18,12 @@ from config import settings
 from database import (
     init_db, save_report, list_reports, get_report, update_report,
     link_duplicate, set_ai_state, save_ai_result, save_verification, reset_stale_verifications,
-    reset_stale_investigations,
     connect as bug_db_connect,
 )
 from ai_engine import (
     analyze_bug, check_connection, close_ai_client, get_last_error, search_terms_for_report, select_relevant_files,
     understand_report, repair_patches, investigate_repo,
 )
-import code_investigator
 import github_reader
 import patch_verifier
 import repo_search
@@ -33,6 +31,7 @@ import spark_db
 import spark_engine
 import spark_service
 import bug_service
+import debugger_service
 from bug_intake import persist_then_acknowledge
 
 logging.basicConfig(
@@ -212,6 +211,8 @@ async def analyze_and_update_report(report_id: int, title: str, body: str, tags:
             notes = format_ai_notes(result)
             await asyncio.to_thread(save_ai_result, report_id, result, notes)
             log.info("AI analysis completed for bug report #%s", report_id)
+            # Patch is done: hand the report to the Debugger, which investigates the real code on its own.
+            debugger_service.auto_start(report_id)
             # The diagnosis is already saved and visible. Testing the patch can take minutes, so it runs afterwards,
             # outside the analysis semaphore, and updates the same report when it finishes.
             if settings.patch_verify_enabled and result.get("patches"):
@@ -557,6 +558,11 @@ class DuplicateLink(StrictModel):
     duplicate_of: int = Field(gt=0)
 
 
+class DebuggerRunRequest(StrictModel):
+    report_id: int | None = Field(default=None, gt=0)
+    question: str = Field(default="", max_length=debugger_service.MAX_QUESTION_CHARS)
+
+
 @api.get("/health")
 def health():
     return {"status": "ok", "service": "pixel-agency-bug-intelligence", "version": "0.3.0"}
@@ -577,13 +583,15 @@ def agency_overview():
     spark_active = discord_ready and bool(
         settings.spark_suggestion_channel_ids and settings.spark_report_channel_id and settings.llm_api_key
     )
+    debugger_ready = debugger_service.readiness()["ready"]
     return {
         "service": "pixel-agency-bug-intelligence",
         "discord_connected": discord_ready,
         "patch_active": discord_ready,
         "spark_active": spark_active,
-        "configured_agents": int(discord_ready) + int(spark_active),
-        "total_agent_slots": 4,
+        "debugger_active": debugger_ready,
+        "configured_agents": int(discord_ready) + int(spark_active) + int(debugger_ready),
+        "total_agent_slots": 5,
         "llm_configured": bool(settings.llm_api_key),
         "github_configured": bool(settings.github_token and settings.github_repository),
         "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
@@ -614,7 +622,6 @@ def ai_status():
         "active_analyses": sum(1 for task in ai_tasks.values() if not task.done()),
         "max_concurrent_analyses": 2,
         "patch_verification": patch_verifier.readiness(settings),
-        "investigation": {**code_investigator.readiness(), "active": code_investigator.active_count()},
     }
 
 
@@ -669,23 +676,6 @@ async def reanalyze_bug(report_id: int):
     scheduled = schedule_ai_analysis(report_id, item["title"], item.get("description") or "", item.get("tags") or [])
     if not scheduled:
         raise HTTPException(status_code=409, detail="AI analysis is already running for this report.")
-    return {"scheduled": True, "report": get_report(report_id)}
-
-
-@api.post("/api/bugs/{report_id}/investigate")
-async def investigate_bug(report_id: int):
-    """Code Investigation (Debugger): read-only search of the connected GitHub repo for likely causes of this report.
-
-    Never edits, commits or pushes. 404 unknown report, 422 not configured, 409 already running.
-    """
-    item = get_report(report_id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Bug report not found")
-    problems = code_investigator.readiness()["problems"]
-    if problems and not code_investigator.report_is_too_thin(item["title"], item.get("description") or ""):
-        raise HTTPException(status_code=422, detail=" ".join(problems))
-    if not code_investigator.schedule(report_id):
-        raise HTTPException(status_code=409, detail="A code investigation is already running for this report.")
     return {"scheduled": True, "report": get_report(report_id)}
 
 
@@ -757,6 +747,39 @@ def duplicate_bug(report_id: int, payload: DuplicateLink):
     return item
 
 
+@api.get("/api/debugger/status")
+def debugger_status():
+    return {**debugger_service.readiness(), "runs": len(debugger_service.list_runs(limit=200))}
+
+
+@api.post("/api/debugger/check")
+async def debugger_check():
+    """Live repository check, so 'Not Found' / bad token / wrong branch shows up with a plain explanation."""
+    return await asyncio.to_thread(debugger_service.probe_repository)
+
+
+@api.get("/api/debugger/runs")
+def debugger_runs(limit: int = 30, report_id: int | None = None):
+    return {"items": debugger_service.list_runs(limit=limit, report_id=report_id)}
+
+
+@api.get("/api/debugger/runs/{run_id}")
+def debugger_run(run_id: int):
+    run = debugger_service.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    return run
+
+
+@api.post("/api/debugger/runs")
+async def debugger_start(payload: DebuggerRunRequest):
+    """Start a read-only code investigation for a bug report or a free-form question. Nothing is changed."""
+    try:
+        return debugger_service.start_run(payload.report_id, payload.question)
+    except debugger_service.DebuggerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+
 @api.get("/api/spark/status")
 def spark_status():
     return {
@@ -823,8 +846,9 @@ async def spark_evaluate(notify: bool = False):
 async def lifespan(app: FastAPI):
     init_db()
     reset_stale_verifications()
-    reset_stale_investigations()
     spark_db.init_db()
+    debugger_service.init_db()
+    debugger_service.reset_stale_runs()
     bot_task = asyncio.create_task(bot.start(settings.discord_bot_token))
     spark_task = asyncio.create_task(spark_service.schedule_loop(send_spark_embed))
     yield
@@ -836,11 +860,12 @@ async def lifespan(app: FastAPI):
         await bot_task
     except asyncio.CancelledError:
         pass
-    pending = [*ai_tasks.values(), *verify_tasks.values(), *code_investigator.tasks.values()]
+    pending = [*ai_tasks.values(), *verify_tasks.values()]
     for task in pending:
         task.cancel()
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
+    await debugger_service.shutdown()
     await close_ai_client()
     await spark_engine.close_client()
 

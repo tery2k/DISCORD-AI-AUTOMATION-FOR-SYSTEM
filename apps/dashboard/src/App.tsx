@@ -3,6 +3,7 @@ import IsometricWorld, { type WorldCamera } from "./components/world/IsometricWo
 import { STATIONS, gridToScreen } from "./components/world/officeScene";
 import BugOperations from "./components/BugOperations";
 import SparkOperations from "./components/SparkOperations";
+import DebuggerOperations from "./components/DebuggerOperations";
 import DiscordReports, { type AgencyReporting } from "./components/DiscordReports";
 import {
   Activity,
@@ -12,6 +13,7 @@ import {
   MessageCircle,
   Settings,
   Bot,
+  Code,
   Users,
   Terminal,
   ChevronRight,
@@ -33,7 +35,7 @@ import "./styles/employee-profiles.css";
 import "./styles/command-center-live.css";
 import "./styles/hq-stage.css";
 
-type DepartmentId = "command" | "bugs" | "ideas" | "launch" | "community";
+type DepartmentId = "command" | "bugs" | "debugger" | "ideas" | "launch" | "community";
 
 type EmployeeProfile = {
   id: DepartmentId;
@@ -76,6 +78,22 @@ const employees: EmployeeProfile[] = [
       "Collect and categorize bug reports",
       "Identify duplicate or related reports",
       "Summarize severity and affected users",
+    ],
+  },
+  {
+    id: "debugger",
+    name: "Debugger",
+    title: "Code Investigator",
+    department: "Debug Lab",
+    code: "PX-05",
+    status: "NOT CONFIGURED",
+    color: "teal",
+    description: "Searches and reads the connected repository to show where a bug or feature lives. Read-only: it never edits, commits or pushes code.",
+    responsibilities: [
+      "Answer questions about where things live in the code",
+      "Investigate bug reports against the real source files",
+      "Show verified code excerpts as evidence",
+      "Explain repository connection problems in plain language",
     ],
   },
   {
@@ -146,6 +164,15 @@ const departments = [
     description: "Collect, classify, and investigate community bug reports.",
   },
   {
+    id: "debugger",
+    name: "Debug Lab",
+    role: "Code Investigation",
+    icon: Code,
+    status: "STANDBY",
+    color: "teal",
+    description: "Ask the Debugger AI where things live in the code and investigate bugs. Read-only.",
+  },
+  {
     id: "ideas",
     name: "Innovation Lab",
     role: "Idea Intelligence",
@@ -179,6 +206,7 @@ type AgencyOverview = {
   discord_connected: boolean;
   patch_active: boolean;
   spark_active?: boolean;
+  debugger_active?: boolean;
   configured_agents: number;
   total_agent_slots: number;
   llm_configured: boolean;
@@ -219,6 +247,7 @@ function apiHeaders() {
 function agentOnline(name: string, overview: AgencyOverview | null) {
   if (name === "Patch") return Boolean(overview?.patch_active);
   if (name === "Spark") return Boolean(overview?.spark_active);
+  if (name === "Debugger") return Boolean(overview?.debugger_active);
   return false;
 }
 
@@ -281,7 +310,8 @@ function App() {
   const Icon = selected.icon;
   const isBugOperationsView = active === "bugs" || active === "storage";
   const isSparkView = active === "ideas";
-  const isHq = !isBugOperationsView && !isSparkView;
+  const isDebuggerView = active === "debugger";
+  const isHq = !isBugOperationsView && !isSparkView && !isDebuggerView;
 
   // Keep the office clear of the slim toolbar (and of the HUD dock when it is on).
   const insets = useMemo(
@@ -392,7 +422,21 @@ function App() {
                 LOCAL API
               </div>
             </header>
-            <BugOperations view={active === "bugs" ? "bugs" : "storage"} />
+            <BugOperations view={active === "bugs" ? "bugs" : "storage"} onOpenDebugger={() => selectDepartment("debugger")} />
+          </>
+        ) : isDebuggerView ? (
+          <>
+            <header className="topbar">
+              <div>
+                <span className="eyebrow">AGENCY MANAGEMENT / CODE INVESTIGATION</span>
+                <h1>Debug Lab.</h1>
+              </div>
+              <div className="topbar-status">
+                <span className="online-dot" />
+                LOCAL API
+              </div>
+            </header>
+            <DebuggerOperations />
           </>
         ) : isSparkView ? (
           <>
@@ -474,7 +518,7 @@ function App() {
                 <aside className="hq-panel hq-stats" aria-label="Agency stats">
                   <article className="hq-stat">
                     <Activity size={15} />
-                    <strong>{overview ? `${overview.configured_agents}/${overview.total_agent_slots}` : "--/4"}</strong>
+                    <strong>{overview ? `${overview.configured_agents}/${overview.total_agent_slots}` : "--/5"}</strong>
                     <span>AGENTS</span>
                   </article>
                   <article className="hq-stat">

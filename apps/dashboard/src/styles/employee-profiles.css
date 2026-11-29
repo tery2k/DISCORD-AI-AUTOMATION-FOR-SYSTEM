@@ -70,6 +70,7 @@
 .employee-profile-identity.purple .employee-profile-avatar { background: #a58be7; }
 .employee-profile-identity.blue .employee-profile-avatar { background: #75a9e8; }
 .employee-profile-identity.mint .employee-profile-avatar { background: #62d6a5; }
+.employee-profile-identity.teal .employee-profile-avatar { background: #4fd1d9; }
 
 .employee-profile-identity > div:nth-child(2) {
   display: grid;
