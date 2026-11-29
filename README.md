@@ -33,7 +33,7 @@ Discord server ──► Bot + API (Python, :8765) ──► SQLite
 
 ### Patch — bug triage
 
-1. Watches **one Discord forum channel** (your `#report-a-bug`). Each starter post is saved to SQLite with a report ID, status, and severity.
+1. Watches **one Discord forum channel** (your `#report-a-bug`). Each starter post is saved to SQLite with a report ID, status, and severity. Only after the save succeeds, the bot posts a short acknowledgment ("logged as Bug #N") in the thread. Duplicate deliveries of the same post (live events, restart backfill) are stored once and acknowledged once.
 2. Optionally runs an AI preliminary diagnosis: category, suggested severity, root-cause hypothesis, affected component, investigation steps, suggested fix, evidence, missing info, and a confidence estimate.
 3. If a GitHub token is configured, it reads relevant source files (read-only, allowlisted, secrets redacted) to give the AI context.
 4. In the dashboard you can review reports, edit status/severity/notes, link duplicates, re-run the analysis, and press **Fixed** to post a "Bug #N fixed" embed back to the reporter's thread and mark the report Resolved.

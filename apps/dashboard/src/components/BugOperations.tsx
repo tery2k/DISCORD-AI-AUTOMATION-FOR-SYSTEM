@@ -13,8 +13,6 @@ import {
   Server,
   ShieldAlert,
   Tags,
-  Save,
-  Link2,
   Send,
   Sparkles,
 } from "lucide-react";
@@ -113,14 +111,7 @@ export default function BugOperations({ view }: Props) {
   const [severityFilter, setSeverityFilter] = useState("ALL");
   const [selected, setSelected] = useState<BugReport | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [editStatus, setEditStatus] = useState("New");
-  const [editSeverity, setEditSeverity] = useState("Untriaged");
-  const [editNotes, setEditNotes] = useState("");
-  const [duplicateTarget, setDuplicateTarget] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [linking, setLinking] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [actionMessage, setActionMessage] = useState("");
   const [fixOpen, setFixOpen] = useState(false);
   const [fixNote, setFixNote] = useState("");
   const [fixing, setFixing] = useState(false);
@@ -161,12 +152,7 @@ export default function BugOperations({ view }: Props) {
 
   useEffect(() => {
     if (!selected) return;
-    setEditStatus(selected.status || "New");
-    setEditSeverity(selected.severity || "Untriaged");
-    setEditNotes(selected.investigation_notes || "");
-    setDuplicateTarget("");
     setActionError("");
-    setActionMessage("");
     setFixNote("");
     setFixError("");
   }, [selected?.id]);
@@ -195,7 +181,6 @@ export default function BugOperations({ view }: Props) {
       );
       if (!response.ok) throw new Error(await responseError(response));
       updateSelected((await response.json()) as BugReport);
-      setEditStatus("Resolved");
       setFixOpen(false);
       setFixNote("");
       await loadReports(true);
@@ -216,34 +201,6 @@ export default function BugOperations({ view }: Props) {
       current.map((item) => (item.id === updated.id ? updated : item)),
     );
     setActionError("");
-  };
-
-  const saveChanges = async () => {
-    if (!selected) return;
-    setSaving(true);
-    setActionError("");
-    setActionMessage("");
-    try {
-      const response = await fetch(`${API_BASE}/api/bugs/${selected.id}`, {
-        method: "PATCH",
-        headers: apiHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          status: editStatus,
-          severity: editSeverity,
-          investigation_notes: editNotes,
-        }),
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-      updateSelected((await response.json()) as BugReport);
-      setActionMessage("Changes saved to the local database.");
-      await loadReports(true);
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Could not save changes.",
-      );
-    } finally {
-      setSaving(false);
-    }
   };
 
   const runDiagnosis = async () => {
@@ -307,42 +264,12 @@ export default function BugOperations({ view }: Props) {
         setReports((current) =>
           current.map((item) => (item.id === id ? fresh : item)),
         );
-        if (fresh.ai_status === "Completed")
-          setEditNotes(fresh.investigation_notes || "");
       } catch {
         /* keep polling */
       }
     }, 2000);
     return () => window.clearInterval(timer);
   }, [selected?.id, selected?.ai_status]);
-
-  const linkDuplicate = async () => {
-    if (!selected || !duplicateTarget) return;
-    setLinking(true);
-    setActionError("");
-    setActionMessage("");
-    try {
-      const response = await fetch(
-        `${API_BASE}/api/bugs/${selected.id}/duplicate`,
-        {
-          method: "POST",
-          headers: apiHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ duplicate_of: Number(duplicateTarget) }),
-        },
-      );
-      if (!response.ok) throw new Error(await responseError(response));
-      updateSelected((await response.json()) as BugReport);
-      setActionMessage("Duplicate relationship saved.");
-      setDuplicateTarget("");
-      await loadReports(true);
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Could not link duplicate.",
-      );
-    } finally {
-      setLinking(false);
-    }
-  };
 
   const filteredReports = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -723,6 +650,11 @@ export default function BugOperations({ view }: Props) {
                 </button>
               </div>
               {aiTestResult && <p className="bugops-ai-test">{aiTestResult}</p>}
+              {actionError && (
+                <p className="bugops-action-error">
+                  <AlertCircle size={14} /> {actionError}
+                </p>
+              )}
               {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} reportId={selected.id} />}
             </div>
 
@@ -791,103 +723,6 @@ export default function BugOperations({ view }: Props) {
               {fixError && (
                 <p className="bugops-action-error">
                   <AlertCircle size={14} /> {fixError}
-                </p>
-              )}
-            </div>
-
-            <div className="bugops-management-panel">
-              <div className="bugops-management-title">
-                <strong>Patch Management</strong>
-                <span>Changes save to SQLite</span>
-              </div>
-              <div className="bugops-management-fields">
-                <label>
-                  <span>Status</span>
-                  <select
-                    value={editStatus}
-                    onChange={(event) => setEditStatus(event.target.value)}
-                  >
-                    {STATUSES.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span>Severity</span>
-                  <select
-                    value={editSeverity}
-                    onChange={(event) => setEditSeverity(event.target.value)}
-                  >
-                    {SEVERITIES.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label className="bugops-notes-field">
-                <span>Internal Investigation Notes</span>
-                <textarea
-                  value={editNotes}
-                  onChange={(event) => setEditNotes(event.target.value)}
-                  rows={4}
-                  maxLength={20000}
-                  placeholder="Add internal findings, reproduction steps, suspected cause, or planned fix..."
-                />
-              </label>
-              <button
-                className="bugops-save-button"
-                type="button"
-                onClick={() => void saveChanges()}
-                disabled={saving}
-              >
-                {saving ? (
-                  <LoaderCircle size={15} className="bugops-spin" />
-                ) : (
-                  <Save size={15} />
-                )}{" "}
-                {saving ? "Saving..." : "Save Changes"}
-              </button>
-              <div className="bugops-management-title bugops-duplicate-title">
-                <strong>
-                  <Link2 size={15} /> Duplicate Linking
-                </strong>
-              </div>
-              {selected.duplicate_of !== null && (
-                <p className="bugops-duplicate">
-                  Currently linked as a duplicate of report #
-                  {selected.duplicate_of}
-                </p>
-              )}
-              <div className="bugops-duplicate-row">
-                <select
-                  value={duplicateTarget}
-                  onChange={(event) => setDuplicateTarget(event.target.value)}
-                >
-                  <option value="">Select original report...</option>
-                  {reports
-                    .filter((item) => item.id !== selected.id)
-                    .map((item) => (
-                      <option key={item.id} value={item.id}>
-                        #{item.id} · {item.title}
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void linkDuplicate()}
-                  disabled={!duplicateTarget || linking}
-                >
-                  {linking ? "Linking..." : "Link Duplicate"}
-                </button>
-              </div>
-              {actionError && (
-                <p className="bugops-action-error">
-                  <AlertCircle size={14} /> {actionError}
-                </p>
-              )}
-              {actionMessage && (
-                <p className="bugops-action-success">
-                  <CheckCircle2 size={14} /> {actionMessage}
                 </p>
               )}
             </div>
