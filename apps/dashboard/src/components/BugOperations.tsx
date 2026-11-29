@@ -622,7 +622,7 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
             <div className="bugops-ai">
               <button type="button" onClick={runDiagnosis}
                 disabled={aiStarting || selected.ai_status === "Pending" || selected.ai_status === "Analyzing"}>
-                {selected.ai_status === "Analyzed" ? "Run AI Diagnosis again" : "Run AI Diagnosis"}
+                {selected.ai_status === "Completed" ? "Run AI Diagnosis again" : "Run AI Diagnosis"}
               </button>{" "}
               <button type="button" onClick={testAiConnection}>Test LLM connection</button>
               <small> AI: {selected.ai_status || "Not started"}</small>

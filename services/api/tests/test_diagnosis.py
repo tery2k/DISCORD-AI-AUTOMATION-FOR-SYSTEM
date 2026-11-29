@@ -3,6 +3,7 @@ from unittest import mock
 
 from pixel_agency import diagnosis
 from pixel_agency.config import Config
+from pixel_agency.db import connect
 from pixel_agency.llm import LLMError
 from tests.helpers import DbTestCase, mk_att, mk_report
 
@@ -36,9 +37,17 @@ class DiagnosisTests(DbTestCase):
             diagnosis.run_diagnosis(self.cfg, self.repo, self.rid)
         self.assertIn("shot.png", m.call_args.args[4])
         d = self.repo.get_report_detail(self.rid)
-        self.assertEqual(d["ai_status"], "Analyzed")
+        self.assertEqual(d["ai_status"], "Completed")
         self.assertEqual(d["ai_analysis"]["severity"], "High")
         self.assertEqual(d["severity"], before)
+        c = connect(self.path)
+        try:
+            task = c.execute("SELECT employee, task_type, status FROM agency_tasks WHERE report_id=?", (self.rid,)).fetchone()
+            acts = [r[0] for r in c.execute("SELECT activity_type FROM agency_activity WHERE employee='Patch' ORDER BY id")]
+        finally:
+            c.close()
+        self.assertEqual(tuple(task), ("Patch", "diagnosis", "completed"))
+        self.assertEqual(acts, ["task_started", "task_completed"])
 
     def test_failure_sets_failed(self):
         diagnosis.mark_pending(self.cfg, self.rid)

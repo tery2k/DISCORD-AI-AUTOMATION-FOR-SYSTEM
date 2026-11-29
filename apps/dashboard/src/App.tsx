@@ -4,6 +4,7 @@ import { STATIONS, gridToScreen } from "./components/world/officeScene";
 import BugOperations from "./components/BugOperations";
 import SparkOperations from "./components/SparkOperations";
 import DebuggerOperations from "./components/DebuggerOperations";
+import PatchOperations from "./components/PatchOperations";
 import DiscordReports, { type AgencyReporting } from "./components/DiscordReports";
 import EmployeeTasks from "./components/EmployeeTasks";
 import ActivityMonitor from "./components/ActivityMonitor";
@@ -38,7 +39,7 @@ import "./styles/employee-profiles.css";
 import "./styles/command-center-live.css";
 import "./styles/hq-stage.css";
 
-type DepartmentId = "command" | "bugs" | "debugger" | "ideas" | "launch" | "community";
+type DepartmentId = "command" | "bugs" | "patch" | "debugger" | "ideas" | "launch" | "community";
 
 type EmployeeProfile = {
   id: DepartmentId;
@@ -165,6 +166,15 @@ const departments = [
     status: "STANDBY",
     color: "coral",
     description: "Collect, classify, and investigate community bug reports.",
+  },
+  {
+    id: "patch",
+    name: "Patch Analyzer",
+    role: "Initial Diagnosis",
+    icon: Bot,
+    status: "STANDBY",
+    color: "coral",
+    description: "Patch auto-diagnoses every new bug report: category, severity, root cause, missing info.",
   },
   {
     id: "debugger",
@@ -316,9 +326,10 @@ function App() {
   const isBugOperationsView = active === "bugs" || active === "storage";
   const isSparkView = active === "ideas";
   const isDebuggerView = active === "debugger";
+  const isPatchView = active === "patch";
   const isTasksView = active === "tasks";
   const isActivityView = active === "activity";
-  const isHq = !isBugOperationsView && !isSparkView && !isDebuggerView && !isTasksView && !isActivityView;
+  const isHq = !isBugOperationsView && !isSparkView && !isDebuggerView && !isPatchView && !isTasksView && !isActivityView;
 
   // Keep the office clear of the slim toolbar (and of the HUD dock when it is on).
   const insets = useMemo(
@@ -421,6 +432,14 @@ function App() {
               </div>
             </header>
             <BugOperations view={active === "bugs" ? "bugs" : "storage"} onOpenDebugger={() => selectDepartment("debugger")} />
+          </>
+        ) : isPatchView ? (
+          <>
+            <header className="topbar">
+              <div><span className="eyebrow">AGENCY MANAGEMENT / INITIAL DIAGNOSIS</span><h1>Patch Analyzer.</h1></div>
+              <div className="topbar-status"><span className="online-dot" /> LOCAL API</div>
+            </header>
+            <PatchOperations />
           </>
         ) : isDebuggerView ? (
           <>

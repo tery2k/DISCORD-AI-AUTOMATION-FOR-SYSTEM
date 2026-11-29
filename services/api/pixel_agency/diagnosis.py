@@ -1,4 +1,4 @@
-"""Initial AI diagnosis: category, severity suggestion, root cause, missing info. Suggestions only."""
+"""Patch agent: initial AI diagnosis: category, severity suggestion, root cause, missing info. Suggestions only."""
 from __future__ import annotations
 
 import json
@@ -85,17 +85,33 @@ def mark_pending(cfg: Config, report_id: int) -> bool:
         return cur.rowcount == 1
 
 
-def run_diagnosis(cfg: Config, repo: Repository, report_id: int) -> None:
-    """Blocking. Call after mark_pending()."""
+def _activity(conn, task_id: int, kind: str, summary: str, details: Optional[dict] = None) -> None:
+    conn.execute(
+        "INSERT INTO agency_activity (task_id, employee, activity_type, summary, details_json, created_at) "
+        "VALUES (?,?,?,?,?,?)", (task_id, "Patch", kind, summary, json.dumps(details or {}, ensure_ascii=False), utcnow()))
+
+
+def run_diagnosis(cfg: Config, repo: Repository, report_id: int, task_id: Optional[int] = None) -> None:
+    """Blocking. Call after mark_pending(). Records the run as a Patch task + activity entries."""
+    detail = repo.get_report_detail(report_id)
+    if detail is None:
+        return
+    label = detail.get("report_code") or f"#{report_id}"
+    now = utcnow()
+    with transaction(cfg.database_path) as conn:
+        conn.execute("UPDATE bug_reports SET ai_status='Analyzing' WHERE id=?", (report_id,))
+        if task_id is None:
+            task_id = conn.execute(
+                "INSERT INTO agency_tasks (employee, report_id, task_type, title, instructions, status, created_at, "
+                "updated_at) VALUES ('Patch',?,'diagnosis',?,?,'queued',?,?)",
+                (report_id, f"Diagnose {label}: {detail['title'][:200]}", build_prompt(detail)[:12000], now, now)).lastrowid
+        conn.execute("UPDATE agency_tasks SET status='running', error='', started_at=?, updated_at=? WHERE id=?",
+                     (now, now, task_id))
+        _activity(conn, task_id, "task_started", f"Patch started diagnosis of {label}")
     try:
-        detail = repo.get_report_detail(report_id)
-        if detail is None:
-            return
-        with transaction(cfg.database_path) as conn:
-            conn.execute("UPDATE bug_reports SET ai_status='Analyzing' WHERE id=?", (report_id,))
         text = chat_completion(cfg.llm_base_url, cfg.llm_api_key, cfg.llm_model, SYSTEM, build_prompt(detail))
         analysis = parse_analysis(text)
-        status, error, payload = "Analyzed", "", json.dumps(analysis, ensure_ascii=False)
+        status, error, payload = "Completed", "", json.dumps(analysis, ensure_ascii=False)
     except Exception as exc:  # noqa: BLE001 - store the reason for the dashboard
         log.warning("AI diagnosis failed for report %s: %s", report_id, exc)
         status, error, payload = "Failed", str(exc)[:500], None
@@ -104,16 +120,23 @@ def run_diagnosis(cfg: Config, repo: Repository, report_id: int) -> None:
         if payload is None:
             conn.execute("UPDATE bug_reports SET ai_status=?, ai_error=?, updated_at=? WHERE id=?",
                          (status, error, now, report_id))
+            conn.execute("UPDATE agency_tasks SET status='failed', error=?, updated_at=? WHERE id=?",
+                         (error, now, task_id))
+            _activity(conn, task_id, "task_failed", f"Patch failed diagnosis of {label}", {"error": error})
         else:
-            conn.execute("UPDATE bug_reports SET ai_status=?, ai_error=?, ai_analysis=?, ai_analyzed_at=?, "
-                         "updated_at=? WHERE id=?", (status, error, payload, now, now, report_id))
+            conn.execute("UPDATE bug_reports SET ai_status=?, ai_error='', ai_analysis=?, ai_analyzed_at=?, "
+                         "updated_at=? WHERE id=?", (status, payload, now, now, report_id))
+            conn.execute("UPDATE agency_tasks SET status='completed', result=?, error='', completed_at=?, "
+                         "updated_at=? WHERE id=?", (payload, now, now, task_id))
+            _activity(conn, task_id, "task_completed", f"Patch completed diagnosis of {label}",
+                      {"category": json.loads(payload)["category"], "model": cfg.llm_model})
 
 
 def start_background(cfg: Config, repo: Repository, report_id: int) -> bool:
     if not mark_pending(cfg, report_id):
         return False
     threading.Thread(target=run_diagnosis, args=(cfg, repo, report_id), daemon=True,
-                     name=f"diagnosis-{report_id}").start()
+                     name=f"patch-diagnosis-{report_id}").start()
     return True
 
 
@@ -123,6 +146,8 @@ def recover_stuck(cfg: Config, repo: Repository) -> int:
     try:
         conn.execute("UPDATE bug_reports SET ai_status='Failed', ai_error='Interrupted by restart' "
                      "WHERE ai_status IN ('Pending','Analyzing')")
+        conn.execute("UPDATE agency_tasks SET status='failed', error='Interrupted by restart' "
+                     "WHERE employee='Patch' AND task_type='diagnosis' AND status IN ('queued','running')")
         ids = [r["id"] for r in conn.execute(
             "SELECT id FROM bug_reports WHERE is_deleted=0 AND starter_complete=1 AND ai_status='Not started'")]
     finally:
