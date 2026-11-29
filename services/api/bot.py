@@ -31,6 +31,7 @@ import spark_db
 import spark_engine
 import spark_service
 import bug_service
+from bug_intake import persist_then_acknowledge
 
 logging.basicConfig(
     level=logging.INFO,
@@ -320,14 +321,24 @@ async def ingest_forum_post(message: discord.Message) -> None:
         "attachments": attachments,
         "tags": [tag.name for tag in getattr(thread, "applied_tags", [])],
     }
-    report_id = await asyncio.to_thread(save_report, report)
-    if report_id is not None:
+
+    async def after_save(report_id: int) -> None:
         log.info("Captured Discord bug report #%s: %s (%s)", report_id, title, message.id)
         if settings.ai_auto_analyze:
             schedule_ai_analysis(report_id, title, body, report["tags"])
         else:
             await asyncio.to_thread(set_ai_state, report_id, "Not started", "")
-    else:
+
+    async def acknowledge(report_id: int) -> None:
+        await thread.send(
+            f"Thanks! Your bug report was received and logged as Bug #{report_id}.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    report_id = await persist_then_acknowledge(
+        report, save=save_report, after_save=after_save, acknowledge=acknowledge,
+    )
+    if report_id is None:
         log.info("Ignored duplicate Discord message: %s", message.id)
 
 

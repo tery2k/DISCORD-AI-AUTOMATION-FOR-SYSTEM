@@ -127,7 +127,14 @@ def find_possible_duplicate(db, title: str):
 
 
 def save_report(report: dict) -> int | None:
+    """Insert a Discord bug report. Returns the new report ID, or None if this Discord message is already stored.
+
+    The same starter post can arrive twice (on_message + on_thread_create, or a restart backfill) and the two
+    handlers run in separate threads. BEGIN IMMEDIATE makes concurrent saves queue up, and ON CONFLICT DO NOTHING
+    is the final guard, so exactly one caller ever gets an ID back and no caller sees an IntegrityError.
+    """
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         exists = db.execute(
             "SELECT id FROM bug_reports WHERE discord_message_id = ?",
             (report["discord_message_id"],),
@@ -144,6 +151,7 @@ def save_report(report: dict) -> int | None:
                 message_url, attachments_json, tags_json, severity,
                 duplicate_of, created_at, updated_at, ai_status
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(discord_message_id) DO NOTHING
         """, (
             report["discord_message_id"], report["discord_thread_id"], report["discord_channel_id"],
             report.get("guild_id", ""), report.get("reporter_id", ""), report.get("reporter_name", ""),
@@ -151,7 +159,7 @@ def save_report(report: dict) -> int | None:
             json.dumps(report.get("attachments", [])), json.dumps(report.get("tags", [])),
             severity, duplicate_of, now, now, "Pending",
         ))
-        return int(cursor.lastrowid)
+        return int(cursor.lastrowid) if cursor.rowcount else None
 
 
 def row_to_dict(row):
