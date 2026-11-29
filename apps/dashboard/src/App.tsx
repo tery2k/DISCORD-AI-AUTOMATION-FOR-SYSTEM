@@ -405,6 +405,10 @@ function App() {
           <button className={`nav-item ${active === "tasks" ? "active" : ""}`} onClick={() => selectDepartment("tasks")}>
             <ListChecks size={18} /><span>Agent Tasks</span><ChevronRight size={15} className="nav-arrow" />
           </button>
+          <div className="sidebar-label">AI AGENTS</div>
+          <button className={`nav-item ${active === "patch" ? "active" : ""}`} onClick={() => selectDepartment("patch")}>
+            <Bot size={18} /><span>Patch Analyzer</span><ChevronRight size={15} className="nav-arrow" />
+          </button>
         </nav>
 
         <div className="sidebar-bottom">

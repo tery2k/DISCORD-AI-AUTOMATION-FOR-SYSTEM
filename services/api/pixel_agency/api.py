@@ -15,6 +15,7 @@ from .attachments import SAFE_INLINE_TYPES
 from .config import Config
 from .db import connect, transaction, utcnow
 from .llm import chat_completion, LLMError
+from . import debugger
 from .diagnosis import llm_ready, start_background
 from .duplicates import find_similar_reports
 from .repository import Repository
@@ -69,6 +70,48 @@ def create_app(cfg: Config, repo: Repository, state: RuntimeState) -> FastAPI:
         if detail is None:
             raise HTTPException(status_code=404, detail="Report not found")
         return detail
+
+    @api.get("/patch/status")
+    def patch_status() -> dict:
+        conn = connect(cfg.database_path)
+        try:
+            counts = {r["ai_status"]: r["n"] for r in conn.execute(
+                "SELECT ai_status, COUNT(*) AS n FROM bug_reports WHERE is_deleted=0 GROUP BY ai_status")}
+        finally:
+            conn.close()
+        return {"llm_configured": llm_ready(cfg), "model": cfg.llm_model, "auto_analyze": cfg.ai_auto_analyze,
+                "discord_enabled": state.discord_enabled, "discord_connected": state.discord_connected,
+                "counts": counts}
+
+    @api.get("/debugger/status")
+    def debugger_status() -> dict:
+        return debugger.status(cfg)
+
+    @api.post("/debugger/check")
+    def debugger_check() -> dict:
+        return debugger.check(cfg)
+
+    @api.get("/debugger/runs")
+    def debugger_runs(limit: int = Query(40, ge=1, le=200), report_id: Optional[int] = None) -> dict:
+        return {"items": debugger.list_runs(cfg, limit, report_id)}
+
+    @api.get("/debugger/runs/{run_id}")
+    def debugger_run(run_id: int) -> dict:
+        run = debugger.get_run(cfg, run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return run
+
+    @api.post("/debugger/runs", status_code=201)
+    def debugger_start(payload: dict = Body(...)) -> dict:
+        st = debugger.status(cfg)
+        if not st["ready"]:
+            raise HTTPException(status_code=503, detail=" ".join(st["problems"]))
+        try:
+            rid = payload.get("report_id")
+            return debugger.start_run(cfg, repo, int(rid) if rid is not None else None, str(payload.get("question", "")))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @api.post("/bugs/{report_id}/reanalyze")
     def reanalyze(report_id: int) -> dict:

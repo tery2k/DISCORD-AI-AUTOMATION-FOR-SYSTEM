@@ -41,6 +41,12 @@ class Config:
     llm_api_key: str = ""
     llm_model: str = "auto"
     ai_auto_analyze: bool = True
+    research_repo_path: str = ""
+    github_repository: str = ""
+    github_branch: str = "main"
+    github_token: str = ""
+    debugger_max_steps: int = 8
+    debugger_auto_run: bool = True
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -62,6 +68,12 @@ class Config:
             llm_api_key=os.getenv("LLM_API_KEY", "").strip(),
             llm_model=os.getenv("LLM_MODEL", "auto").strip() or "auto",
             ai_auto_analyze=_bool("AI_AUTO_ANALYZE", True),
+            research_repo_path=os.getenv("RESEARCH_REPO_PATH", "").strip(),
+            github_repository=os.getenv("GITHUB_REPOSITORY", "").strip(),
+            github_branch=os.getenv("GITHUB_BRANCH", "main").strip() or "main",
+            github_token=os.getenv("GITHUB_TOKEN", "").strip(),
+            debugger_max_steps=max(2, min(20, _int("DEBUGGER_MAX_STEPS", 8))),
+            debugger_auto_run=_bool("DEBUGGER_AUTO_RUN", True),
         )
 
     def validate(self) -> None:

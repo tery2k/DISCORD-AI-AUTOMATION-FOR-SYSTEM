@@ -130,6 +130,12 @@ def run_diagnosis(cfg: Config, repo: Repository, report_id: int, task_id: Option
                          "updated_at=? WHERE id=?", (payload, now, now, task_id))
             _activity(conn, task_id, "task_completed", f"Patch completed diagnosis of {label}",
                       {"category": json.loads(payload)["category"], "model": cfg.llm_model})
+    if payload is not None:
+        from .debugger import maybe_auto_run
+        try:
+            maybe_auto_run(cfg, repo, report_id, json.loads(payload))
+        except Exception:  # noqa: BLE001 - a handoff problem must never fail Patch's own result
+            log.exception("Debugger handoff failed for report %s", report_id)
 
 
 def start_background(cfg: Config, repo: Repository, report_id: int) -> bool:

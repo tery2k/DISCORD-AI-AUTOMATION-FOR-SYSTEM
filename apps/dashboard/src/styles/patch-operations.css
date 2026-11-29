@@ -17,3 +17,16 @@
 .st-Failed { color: #ff6b6b; }
 .st-Analyzing, .st-Pending { color: #fbbf24; }
 @media (max-width: 800px) { .patchops-body { grid-template-columns: 1fr; } }
+.patch-bot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; }
+.patch-avatar { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 1.3rem; background: #ff7a6b; color: #1a1a1a; }
+.patch-bot-main { display: grid; min-width: 160px; }
+.patch-chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.chip { font-size: .72rem; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); }
+.patch-actions { display: flex; gap: 8px; }
+.bot-Working { background-color: #fbbf24; color: #1a1a1a; }
+.bot-Idle { background-color: #4ade80; color: #1a1a1a; }
+.bot-Offline, .bot-Not-configured { background-color: #ff6b6b; color: #1a1a1a; }
+.patch-avatar.bot-Working, .patch-avatar.bot-Idle, .patch-avatar.bot-Offline, .patch-avatar.bot-Not-configured { box-shadow: 0 0 0 3px rgba(255,255,255,.12); }
+.patch-pipeline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.patch-pipeline .step { display: grid; padding: 10px 14px; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; min-width: 200px; }
+.patch-pipeline .arrow { opacity: .6; font-size: 1.2rem; }
