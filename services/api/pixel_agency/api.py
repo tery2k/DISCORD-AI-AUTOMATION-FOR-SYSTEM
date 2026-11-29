@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse
 from .attachments import SAFE_INLINE_TYPES
 from .config import Config
 from .db import utcnow
+from .duplicates import find_similar_reports
 from .repository import Repository
 from .state import RuntimeState
 
@@ -39,8 +41,24 @@ def create_app(cfg: Config, repo: Repository, state: RuntimeState) -> FastAPI:
 
     @api.get("/bugs")
     def list_bugs(limit: int = Query(100, ge=1, le=500), status: Optional[str] = None,
-                  severity: Optional[str] = None, include_deleted: bool = True) -> dict:
-        return {"items": repo.list_reports(limit, status, severity, include_deleted)}
+                  severity: Optional[str] = None, platform: Optional[list[str]] = Query(default=None),
+                  include_deleted: bool = True) -> dict:
+        items = repo.list_reports(500 if platform else limit, status, severity, include_deleted)
+        if platform:
+            wanted = {value.strip().casefold() for value in platform if value.strip()}
+            items = [item for item in items if wanted.intersection(
+                str(tag).casefold() for tag in item.get("tags", []))]
+        return {"items": items[:limit]}
+
+    @api.get("/bugs/{report_id}/similar")
+    def similar_bugs(report_id: int, threshold: float = Query(0.32, ge=0.0, le=1.0),
+                     limit: int = Query(5, ge=1, le=20)) -> dict:
+        target = repo.get_report_detail(report_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Report not found")
+        candidates = repo.list_reports(limit=500, include_deleted=False)
+        return {"items": find_similar_reports(target, candidates, threshold=threshold, limit=limit),
+                "threshold": threshold, "automatic_merge": False}
 
     @api.get("/bugs/{report_id}")
     def get_bug(report_id: int) -> dict:
@@ -87,9 +105,26 @@ def create_app(cfg: Config, repo: Repository, state: RuntimeState) -> FastAPI:
                    "created_at": r["created_at"], "ai_status": "Not started", "message_url": r["message_url"]}
                   for r in repo.list_reports(limit=8, include_deleted=False)]
         return {
-            "service": SERVICE_NAME, "discord_connected": state.discord_connected, "patch_active": False,
-            "spark_active": False, "debugger_active": False, "configured_agents": 0, "total_agent_slots": 5,
-            "llm_configured": False, "github_configured": False, "active_analyses": 0,
+            # Configuration is reported separately from live runtime health. This service
+            # does not own the Patch/Spark/Debugger worker processes, so it never claims
+            # they are active merely because environment variables exist.
+            "service": SERVICE_NAME, "discord_connected": state.discord_connected,
+            "patch_active": None, "spark_active": None, "debugger_active": None,
+            "configured_agents": sum([bool(os.getenv("PATCH_VERIFY_REPO_PATH") and os.getenv("PATCH_VERIFY_COMMAND")),
+                                      bool(os.getenv("SPARK_SUGGESTION_CHANNEL_IDS")),
+                                      bool(os.getenv("DEBUGGER_BASE_URL"))]),
+            "total_agent_slots": 3,
+            "llm_configured": bool(os.getenv("LLM_BASE_URL") and os.getenv("LLM_MODEL", "auto")),
+            "github_configured": bool(os.getenv("GITHUB_REPOSITORY") and os.getenv("GITHUB_TOKEN")),
+            "active_analyses": None,
+            "integrations": {
+                "discord": {"configured": state.discord_enabled, "connected": state.discord_connected},
+                "patch": {"configured": bool(os.getenv("PATCH_VERIFY_REPO_PATH") and os.getenv("PATCH_VERIFY_COMMAND")), "active": None},
+                "spark": {"configured": bool(os.getenv("SPARK_SUGGESTION_CHANNEL_IDS")), "active": None},
+                "debugger": {"configured": bool(os.getenv("DEBUGGER_BASE_URL")), "active": None},
+                "llm": {"configured": bool(os.getenv("LLM_BASE_URL") and os.getenv("LLM_MODEL", "auto"))},
+                "github": {"configured": bool(os.getenv("GITHUB_REPOSITORY") and os.getenv("GITHUB_TOKEN"))},
+            },
             "reports": repo.overview_counts(), "recent_reports": recent, "generated_at": utcnow(),
         }
 

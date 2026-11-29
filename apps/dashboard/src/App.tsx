@@ -204,14 +204,14 @@ const departments = [
 type AgencyOverview = {
   service: string;
   discord_connected: boolean;
-  patch_active: boolean;
-  spark_active?: boolean;
-  debugger_active?: boolean;
-  configured_agents: number;
+  patch_active: boolean | null;
+  spark_active?: boolean | null;
+  debugger_active?: boolean | null;
+  configured_agents: number | null;
   total_agent_slots: number;
-  llm_configured: boolean;
-  github_configured: boolean;
-  active_analyses: number;
+  llm_configured: boolean | null;
+  github_configured: boolean | null;
+  active_analyses: number | null;
   reports: {
     total: number;
     new: number;
@@ -244,11 +244,12 @@ function apiHeaders() {
     : { Accept: "application/json" };
 }
 
-function agentOnline(name: string, overview: AgencyOverview | null) {
-  if (name === "Patch") return Boolean(overview?.patch_active);
-  if (name === "Spark") return Boolean(overview?.spark_active);
-  if (name === "Debugger") return Boolean(overview?.debugger_active);
-  return false;
+function agentOnline(name: string, overview: AgencyOverview | null): boolean | null {
+  if (!overview) return null;
+  if (name === "Patch") return overview.patch_active;
+  if (name === "Spark") return overview.spark_active ?? null;
+  if (name === "Debugger") return overview.debugger_active ?? null;
+  return null;
 }
 
 function App() {
@@ -303,7 +304,8 @@ function App() {
     setActive(id);
     setSelectedEmployee({
       ...employee,
-      status: agentOnline(employee.name, overview) ? "ONLINE" : employee.status,
+      status: agentOnline(employee.name, overview) === true ? "ONLINE"
+        : agentOnline(employee.name, overview) === null ? "UNKNOWN" : employee.status,
     });
   };
 
@@ -344,7 +346,7 @@ function App() {
   const deskBadge = (id: string): { text: string; tone: string } => {
     if (id === "command")
       return overview
-        ? { text: `${overview.configured_agents}/${overview.total_agent_slots} AGENTS`, tone: "gold" }
+        ? { text: `${overview.configured_agents ?? "?"}/${overview.total_agent_slots} CONFIGURED`, tone: "gold" }
         : { text: "API OFFLINE", tone: "off" };
     if (id === "bugs")
       return overview
@@ -503,7 +505,7 @@ function App() {
                 <aside className="hq-panel hq-stats" aria-label="Agency stats">
                   <article className="hq-stat">
                     <Activity size={15} />
-                    <strong>{overview ? `${overview.configured_agents}/${overview.total_agent_slots}` : "--/5"}</strong>
+                    <strong>{overview ? `${overview.configured_agents ?? "?"}/${overview.total_agent_slots}` : "--/3"}</strong>
                     <span>AGENTS</span>
                   </article>
                   <article className="hq-stat">
@@ -514,13 +516,13 @@ function App() {
                   <article className="hq-stat">
                     <Lightbulb size={15} />
                     <strong>{overview ? overview.active_analyses : "--"}</strong>
-                    <span>{overview?.llm_configured ? "AI RUNNING" : "LLM OFF"}</span>
+                    <span>{overview?.llm_configured === true ? "LLM CONFIGURED" : overview?.llm_configured === false ? "LLM NOT CONFIGURED" : "LLM UNKNOWN"}</span>
                   </article>
                   <article className="hq-stat">
                     <Users size={15} />
                     <strong>
                       {overview
-                        ? `${Number(overview.discord_connected) + Number(overview.llm_configured) + Number(overview.github_configured)}/3`
+                        ? `${Number(overview.discord_connected) + Number(overview.llm_configured === true) + Number(overview.github_configured === true)}/3`
                         : "--/3"}
                     </strong>
                     <span>{overview ? `DISCORD ${overview.discord_connected ? "OK" : "OFF"}` : "LINKS"}</span>
@@ -558,14 +560,15 @@ function App() {
                   </div>
                   {employees.slice(1).map((employee) => {
                     const online = agentOnline(employee.name, overview);
+                    const agentStatus = online === true ? "ONLINE" : online === false ? "OFFLINE" : "UNKNOWN";
                     return (
                       <button className="hq-agent" key={employee.id} onClick={() => openEmployee(employee.id)}>
-                        <span className={`hq-dot ${online ? "online" : "inactive"}`} />
+                        <span className={`hq-dot ${online === true ? "online" : online === false ? "inactive" : "unknown"}`} />
                         <span className="hq-agent-name">
                           <strong>{employee.name}</strong>
                           <small>{employee.title}</small>
                         </span>
-                        <em className={online ? "online" : "inactive"}>{online ? "ONLINE" : "STANDBY"}</em>
+                        <em className={online === true ? "online" : online === false ? "inactive" : "unknown"}>{agentStatus}</em>
                       </button>
                     );
                   })}

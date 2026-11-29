@@ -101,8 +101,15 @@ def report_from_forum_post(thread: Any, starter: Any = None) -> ReportInput:
     guild_id = _str(getattr(getattr(thread, "guild", None), "id", "") or getattr(thread, "guild_id", ""))
     thread_id = _str(thread.id)
     applied_tags = getattr(thread, "applied_tags", None) or []
-    platform_tags = [str(getattr(tag, "name", tag)).strip() for tag in applied_tags]
-    platform_tags = [tag for tag in platform_tags if tag]
+    platform_tags = []
+    canonical = {"ios": "iOS", "android": "Android", "web": "Web"}
+    for tag in applied_tags:
+        name = str(getattr(tag, "name", tag)).strip()
+        if not name:
+            continue
+        normalized = canonical.get(name.casefold(), name)
+        if normalized not in platform_tags:
+            platform_tags.append(normalized)
     base = dict(message_id=thread_id, thread_id=thread_id, channel_id=_str(thread.parent_id), guild_id=guild_id,
                 title=_str(getattr(thread, "name", "")) or "Untitled report", source_kind="forum_post",
                 platform_tags=platform_tags)

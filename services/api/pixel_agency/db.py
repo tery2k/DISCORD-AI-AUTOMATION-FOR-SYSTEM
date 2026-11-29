@@ -56,13 +56,28 @@ def migrate(path: str | Path) -> list[str]:
             version = sql_file.stem
             if version in done:
                 continue
-            script = (
-                "BEGIN IMMEDIATE;\n"
-                + sql_file.read_text(encoding="utf-8")
-                + f"\nINSERT INTO schema_migrations (version, applied_at) VALUES ('{version}', '{utcnow()}');\nCOMMIT;"
-            )
+
+            # Some releases shipped two migrations adding the same column under
+            # different filenames. Make that exact operation idempotent so both
+            # fresh and already-upgraded databases can safely converge.
+            statements = [part.strip() for part in sql_file.read_text(encoding="utf-8").split(";") if part.strip()]
             try:
-                conn.executescript(script)
+                conn.execute("BEGIN IMMEDIATE")
+                for statement in statements:
+                    normalized = " ".join(statement.lower().split())
+                    if normalized.startswith("alter table bug_reports add column platform_tags"):
+                        pragma_cursor = conn.execute("PRAGMA table_info(bug_reports)")
+                        column_rows = pragma_cursor.fetchall()
+                        pragma_cursor.close()
+                        columns = {row["name"] for row in column_rows}
+                        if "platform_tags" in columns:
+                            continue
+                    conn.execute(statement)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (version, utcnow()),
+                )
+                conn.execute("COMMIT")
             except BaseException:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")

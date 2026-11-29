@@ -9,6 +9,24 @@ from tests.helpers import DbTestCase, T0, T1, T2, mk_att, mk_reply, mk_report
 class MigrationTests(DbTestCase):
     def test_migrate_is_idempotent(self):
         self.assertEqual(db.migrate(self.path), [])
+
+    def test_duplicate_platform_migration_names_are_safe(self):
+        # Simulate an older install where only the alternate migration name was recorded.
+        from pixel_agency.db import connect
+        conn = connect(self.path)
+        try:
+            conn.execute("DELETE FROM schema_migrations WHERE version = '0003_intake_platform_tags'")
+            conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                         ('0003_platform_tags', '2026-01-01T00:00:00+00:00'))
+        finally:
+            conn.close()
+        self.assertEqual(db.migrate(self.path), ['0003_intake_platform_tags'])
+        conn = connect(self.path)
+        try:
+            columns = [row['name'] for row in conn.execute('PRAGMA table_info(bug_reports)')]
+            self.assertEqual(columns.count('platform_tags'), 1)
+        finally:
+            conn.close()
         conn = db.connect(self.path)
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"bug_reports", "report_replies", "report_attachments", "report_activities"} <= names)

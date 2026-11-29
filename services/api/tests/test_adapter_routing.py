@@ -32,6 +32,17 @@ class AdapterTests(unittest.TestCase):
         self.assertIsNone(ad.iso(None))
         self.assertIsNone(ad.iso("garbage"))
 
+    def test_forum_platform_tags_are_canonical_and_multiple_are_preserved(self):
+        thread = NS(
+            id=500, parent_id=9, guild=NS(id=1), owner_id=2,
+            owner=NS(display_name="Reporter"), name="Bug title",
+            applied_tags=[NS(name="ios"), NS(name="ANDROID"),
+                          NS(name="Web"), NS(name="iOS")],
+            created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+        report = ad.report_from_forum_post(thread, None)
+        self.assertEqual(report.platform_tags, ["iOS", "Android", "Web"])
+
     def test_forum_post_with_starter(self):
         thread = NS(id=500, parent_id=9, name="Crash on login", guild=NS(id=77), owner_id=5, created_at=DT)
         starter = msg(500, channel=thread, content="steps...", attachments=[att(1), att(2)])

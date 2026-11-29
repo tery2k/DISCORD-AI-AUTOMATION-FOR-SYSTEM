@@ -114,6 +114,7 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [severityFilter, setSeverityFilter] = useState("ALL");
+  const [platformFilter, setPlatformFilter] = useState("ALL");
   const [selected, setSelected] = useState<BugReport | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [actionError, setActionError] = useState("");
@@ -123,6 +124,8 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
   const [fixError, setFixError] = useState("");
   const [aiStarting, setAiStarting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState("");
+  const [similarReports, setSimilarReports] = useState<Array<{id:number; report_code:string; title:string; status:string; severity:string; score:number; message_url?:string}>>([]);
+  const [similarLoading, setSimilarLoading] = useState(false);
 
   const loadReports = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true);
@@ -154,6 +157,18 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
   useEffect(() => {
     void loadReports();
   }, [loadReports]);
+
+  useEffect(() => {
+    if (!selected) { setSimilarReports([]); return; }
+    const controller = new AbortController();
+    setSimilarLoading(true);
+    fetch(`${API_BASE}/api/bugs/${selected.id}/similar`, { headers: apiHeaders(), signal: controller.signal })
+      .then(async (response) => { if (!response.ok) throw new Error("Similar report lookup failed"); return response.json(); })
+      .then((data: {items?: Array<{id:number; report_code:string; title:string; status:string; severity:string; score:number; message_url?:string}>}) => setSimilarReports(Array.isArray(data.items) ? data.items : []))
+      .catch((error: unknown) => { if (!(error instanceof DOMException && error.name === "AbortError")) setSimilarReports([]); })
+      .finally(() => { if (!controller.signal.aborted) setSimilarLoading(false); });
+    return () => controller.abort();
+  }, [selected?.id]);
 
   useEffect(() => {
     if (!selected) return;
@@ -296,9 +311,12 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
       const matchesSeverity =
         severityFilter === "ALL" ||
         report.severity.toUpperCase() === severityFilter;
-      return matchesQuery && matchesStatus && matchesSeverity;
+      const matchesPlatform =
+        platformFilter === "ALL" ||
+        (report.tags || []).some((tag) => tag.toLowerCase() === platformFilter.toLowerCase());
+      return matchesQuery && matchesStatus && matchesSeverity && matchesPlatform;
     });
-  }, [reports, query, statusFilter, severityFilter]);
+  }, [reports, query, statusFilter, severityFilter, platformFilter]);
 
   const highCount = reports.filter((item) =>
     ["HIGH", "CRITICAL"].includes(item.severity.toUpperCase()),
@@ -425,6 +443,14 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
           </select>
         </label>
         <label className="bugops-filter">
+          <select value={platformFilter} onChange={(event) => setPlatformFilter(event.target.value)}>
+            <option value="ALL">All platforms</option>
+            <option value="iOS">iOS</option>
+            <option value="Android">Android</option>
+            <option value="Web">Web</option>
+          </select>
+        </label>
+        <label className="bugops-filter">
           <select
             value={severityFilter}
             onChange={(event) => setSeverityFilter(event.target.value)}
@@ -485,7 +511,7 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
                       type="button"
                     >
                       <strong>
-                        #{report.id} · {report.title}
+                        {report.report_code || `#${report.id}`} · {report.title}
                       </strong>
                       <span>{report.description}</span>
                       <small>
@@ -597,6 +623,10 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
                 <strong>{selected.reporter_name || "Unknown"}</strong>
               </div>
               <div>
+                <small>BUG ID</small>
+                <strong>{selected.report_code || `BUG-${String(selected.id).padStart(6, "0")}`}</strong>
+              </div>
+              <div>
                 <small>SUBMITTED</small>
                 <strong>{formatDate(selected.created_at)}</strong>
               </div>
@@ -641,6 +671,16 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
               ) : (
                 <p>No attachments</p>
               )}
+            </div>
+            <div className="bugops-detail-block">
+              <small>POSSIBLE DUPLICATES · ADVISORY ONLY</small>
+              {similarLoading ? <p>Checking similar reports…</p> : similarReports.length ? (
+                <ul>{similarReports.map((item) => <li key={item.id}>
+                  <strong>{item.report_code}</strong> · {item.title} — {Math.round(item.score * 100)}% match ({item.status || "New"})
+                  {item.message_url ? <> · <a href={item.message_url} target="_blank" rel="noreferrer">Open source</a></> : null}
+                </li>)}</ul>
+              ) : <p>No likely duplicates found.</p>}
+              <p>Suggestions only. No reports are merged or suppressed automatically.</p>
             </div>
             <ReportIntakePanel
               key={selected.id}

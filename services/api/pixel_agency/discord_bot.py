@@ -219,8 +219,12 @@ class PixelBugClient(discord.Client):
         code = detail.get("report_code") if detail else None
         if not code:
             return
+        sender = getattr(thread, "send", None)
+        if sender is None:
+            log.debug("Thread %s does not expose send(); intake remains successful", getattr(thread, "id", "?"))
+            return
         try:
-            await thread.send(f"Bug report received: **{code}**. Thanks for reporting it!")
+            await sender(f"Bug report received: **{code}**. Thanks for reporting it!")
         except (discord.Forbidden, discord.HTTPException) as exc:
             log.warning("Could not acknowledge report %s: %s", code, exc)
 

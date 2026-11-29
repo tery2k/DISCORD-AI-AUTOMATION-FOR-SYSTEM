@@ -49,6 +49,22 @@ class ApiTests(DbTestCase):
         self.assertEqual(ov["reports"]["total"], 1)
         self.assertEqual(ov["recent_reports"][0]["id"], self.rid)
 
+    def test_platform_filter_matches_any_selected_platform(self):
+        from tests.helpers import mk_report
+        self.svc.ingest_report(mk_report("200", platform_tags=["iOS", "Web"]))
+        ios = self.client.get("/api/bugs?platform=iOS", headers=self.auth).json()["items"]
+        android = self.client.get("/api/bugs?platform=Android", headers=self.auth).json()["items"]
+        self.assertEqual([item["id"] for item in ios], [2])
+        self.assertEqual(android, [])
+
+    def test_similar_reports_endpoint_is_advisory(self):
+        self.svc.ingest_report(mk_report("202", title="Login crash on Android",
+                                         description="App closes when user taps sign in"))
+        response = self.client.get(f"/api/bugs/{self.rid}/similar", headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("items", response.json())
+        self.assertFalse(response.json()["automatic_merge"])
+
     def test_stored_attachment_is_served_and_unstored_is_404(self):
         att_id = self.repo.get_report_detail(self.rid)["attachments"][0]["id"]
         self.assertEqual(self.client.get(f"/api/attachments/{att_id}/file", headers=self.auth).status_code, 404)
