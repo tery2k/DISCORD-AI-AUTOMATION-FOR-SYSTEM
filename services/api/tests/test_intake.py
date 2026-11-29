@@ -28,7 +28,10 @@ class MigrationTests(DbTestCase):
         finally:
             conn.close()
         conn = db.connect(self.path)
-        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        try:
+            names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            conn.close()
         self.assertTrue({"bug_reports", "report_replies", "report_attachments", "report_activities"} <= names)
 
 

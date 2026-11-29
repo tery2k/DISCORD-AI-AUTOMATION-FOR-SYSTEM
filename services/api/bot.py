@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from pixel_agency.attachments import AttachmentStore
 from pixel_agency.config import Config
 from pixel_agency.db import migrate, transaction, utcnow
+from pixel_agency.diagnosis import llm_ready, recover_stuck, start_background
 from pixel_agency.events import EventBus
 from pixel_agency.intake import IntakeService
 from pixel_agency.repository import Repository
@@ -66,6 +67,14 @@ async def main() -> None:
             )
 
     bus.subscribe("*", record_discord_activity)
+
+    def auto_diagnose(_event: str, payload: dict) -> None:
+        if cfg.ai_auto_analyze and llm_ready(cfg) and payload.get("report_id") is not None:
+            start_background(cfg, repo, int(payload["report_id"]))
+
+    bus.subscribe("report.created", auto_diagnose)
+    if cfg.ai_auto_analyze and llm_ready(cfg):
+        log.info("AI diagnosis queued for %d pending report(s)", recover_stuck(cfg, repo))
     service = IntakeService(repo, bus)
     store = AttachmentStore(repo, cfg.attachment_path, enabled=cfg.attachment_download,
                             max_bytes=cfg.attachment_max_bytes)

@@ -37,6 +37,10 @@ class Config:
     attachment_max_bytes: int = 25 * 1024 * 1024
     backfill_threads: int = 100                # archived threads scanned on startup (active ones are always scanned)
     backfill_messages: int = 500               # messages scanned per thread / text channel on startup
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = "auto"
+    ai_auto_analyze: bool = True
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -54,6 +58,10 @@ class Config:
             attachment_max_bytes=_int("ATTACHMENT_MAX_BYTES", 25 * 1024 * 1024),
             backfill_threads=_int("BACKFILL_THREADS", 100),
             backfill_messages=_int("BACKFILL_MESSAGES", 500),
+            llm_base_url=os.getenv("LLM_BASE_URL", "").strip(),
+            llm_api_key=os.getenv("LLM_API_KEY", "").strip(),
+            llm_model=os.getenv("LLM_MODEL", "auto").strip() or "auto",
+            ai_auto_analyze=_bool("AI_AUTO_ANALYZE", True),
         )
 
     def validate(self) -> None:

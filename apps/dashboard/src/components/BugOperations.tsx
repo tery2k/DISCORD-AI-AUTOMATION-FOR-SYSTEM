@@ -17,6 +17,7 @@ import {
 import "../styles/bug-operations.css";
 import "../styles/bug-management.css";
 import ReportIntakePanel from "./ReportIntakePanel";
+import AiAnalysisView, { type AiAnalysis } from "./AiAnalysisView";
 import { attachmentHref, plural } from "./reportIntake";
 
 type BugAttachment = {
@@ -52,6 +53,7 @@ type BugReport = {
   ai_status?: string;
   ai_error?: string;
   ai_analyzed_at?: string | null;
+  ai_analysis?: AiAnalysis | null;
   attachments: BugAttachment[];
   tags: string[];
   // Discord intake (Phase 1) — optional so older backends keep working.
@@ -617,6 +619,17 @@ export default function BugOperations({ view, onOpenDebugger }: Props) {
             <p className="bugops-description">
               {selected.description || "No description provided."}
             </p>
+            <div className="bugops-ai">
+              <button type="button" onClick={runDiagnosis}
+                disabled={aiStarting || selected.ai_status === "Pending" || selected.ai_status === "Analyzing"}>
+                {selected.ai_status === "Analyzed" ? "Run AI Diagnosis again" : "Run AI Diagnosis"}
+              </button>{" "}
+              <button type="button" onClick={testAiConnection}>Test LLM connection</button>
+              <small> AI: {selected.ai_status || "Not started"}</small>
+              {aiTestResult && <p>{aiTestResult}</p>}
+              {selected.ai_status === "Failed" && selected.ai_error && <p role="alert">{selected.ai_error}</p>}
+              {selected.ai_analysis && <AiAnalysisView analysis={selected.ai_analysis} reportId={selected.id} />}
+            </div>
             <div className="bugops-detail-grid">
               <div>
                 <small>REPORTER</small>

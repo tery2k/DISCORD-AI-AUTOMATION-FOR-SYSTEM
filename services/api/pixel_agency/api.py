@@ -15,6 +15,7 @@ from .attachments import SAFE_INLINE_TYPES
 from .config import Config
 from .db import connect, transaction, utcnow
 from .llm import chat_completion, LLMError
+from .diagnosis import llm_ready, start_background
 from .duplicates import find_similar_reports
 from .repository import Repository
 from .state import RuntimeState
@@ -68,6 +69,26 @@ def create_app(cfg: Config, repo: Repository, state: RuntimeState) -> FastAPI:
         if detail is None:
             raise HTTPException(status_code=404, detail="Report not found")
         return detail
+
+    @api.post("/bugs/{report_id}/reanalyze")
+    def reanalyze(report_id: int) -> dict:
+        if repo.get_report_detail(report_id) is None:
+            raise HTTPException(status_code=404, detail="Report not found")
+        if not llm_ready(cfg):
+            raise HTTPException(status_code=503, detail="LLM is not configured. Set LLM_BASE_URL and LLM_MODEL in services/api/.env")
+        if not start_background(cfg, repo, report_id):
+            raise HTTPException(status_code=409, detail="Diagnosis already running or report is deleted")
+        return {"report": repo.get_report_detail(report_id)}
+
+    @api.post("/ai/test")
+    def ai_test() -> dict:
+        if not llm_ready(cfg):
+            return {"ok": False, "error": "LLM_BASE_URL / LLM_MODEL not set"}
+        try:
+            chat_completion(cfg.llm_base_url, cfg.llm_api_key, cfg.llm_model, "Reply with: ok", "ping", timeout=30)
+            return {"ok": True}
+        except LLMError as exc:
+            return {"ok": False, "error": str(exc)}
 
     @api.get("/bugs/{report_id}/activity")
     def get_activity(report_id: int, limit: int = Query(100, ge=1, le=500),
@@ -232,7 +253,7 @@ def create_app(cfg: Config, repo: Repository, state: RuntimeState) -> FastAPI:
     @api.get("/agency/overview")
     def overview() -> dict:
         recent = [{"id": r["id"], "title": r["title"], "status": r["status"], "severity": r["severity"],
-                   "created_at": r["created_at"], "ai_status": "Not started", "message_url": r["message_url"]}
+                   "created_at": r["created_at"], "ai_status": r["ai_status"], "message_url": r["message_url"]}
                   for r in repo.list_reports(limit=8, include_deleted=False)]
         return {
             # Configuration is reported separately from live runtime health. This service

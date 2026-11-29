@@ -486,6 +486,14 @@ class Repository:
             "discord_edited_at", "deleted_at")}
         d["discord_thread_id"] = d["discord_thread_id"] or ""
         d["is_deleted"] = bool(r["is_deleted"])
+        keys = r.keys()
+        d["ai_status"] = r["ai_status"] if "ai_status" in keys else "Not started"
+        d["ai_error"] = r["ai_error"] if "ai_error" in keys else ""
+        d["ai_analyzed_at"] = r["ai_analyzed_at"] if "ai_analyzed_at" in keys else None
+        try:
+            d["ai_analysis"] = json.loads(r["ai_analysis"]) if "ai_analysis" in keys and r["ai_analysis"] else None
+        except ValueError:
+            d["ai_analysis"] = None
         try:
             d["tags"] = json.loads(r["platform_tags"] or "[]")
         except (KeyError, TypeError, ValueError):
